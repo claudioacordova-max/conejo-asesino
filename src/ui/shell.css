@@ -85,6 +85,19 @@ body {
   right: var(--edge);
 }
 
+.hud-top-center {
+  top: var(--edge);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Contextual objective prompt: smaller than the vital HUD values. */
+.hud-prompt {
+  font-size: 0.9em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .hud-bottom-left {
   bottom: var(--edge);
   left: var(--edge);

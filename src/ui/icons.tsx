@@ -16,3 +16,13 @@ export function PauseIcon() {
     </svg>
   )
 }
+
+export function DoorIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M3.5 14.5V2.5h9v12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M1.5 14.5h13" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <circle cx="10" cy="8.5" r="1" fill="currentColor" />
+    </svg>
+  )
+}

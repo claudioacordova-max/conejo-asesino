@@ -6,14 +6,17 @@ Documento vivo del juego en modo ágil. Las secciones **del diseñador** solo ca
 
 <!-- Del diseñador. 1–3 líneas: qué es el juego y qué debe sentir quien juega. -->
 
-Juego de terror en tercera persona para celular: un conejo asesino te persigue y tienes que escapar.
+Juego de terror en tercera persona para celular. Eres un guardia de seguridad que llega a cuidar un edificio; dentro, distintas criaturas te persiguen y tienes que escapar.
 
 ## Reglas
 
 <!-- Del diseñador. Reglas del juego, una por línea. -->
 
 - Vista en tercera persona.
-- El enemigo es un conejo asesino que persigue al jugador (aspecto según la imagen de referencia que enviará el diseñador).
+- El protagonista es un guardia de seguridad (modelo pendiente; se encarga después de ver cómo resulta el del conejo).
+- La partida comienza en la calle; el jugador entra al edificio que debe cuidar y ahí empieza el juego.
+- Todo el juego ocurre dentro del edificio (ya no en un bosque).
+- Te persiguen distintas criaturas: el conejo asesino (referencia en `art-source/referencias/conejo.webp`: cabeza y cuerpo de papel o cartón arrugado, orejas largas y rectas, ojos rectangulares, boca en zigzag, cuello, brazos y piernas como cajas), un gato y un oso (diseños pendientes).
 
 ## Números
 
@@ -25,24 +28,27 @@ Sin definir. Valores provisionales del agente, solo para poder moverse: velocida
 
 <!-- Del diseñador. Lo que aún no está decidido; el agente puede añadir preguntas, pero no las responde por su cuenta. -->
 
-- Aspecto del conejo: pendiente de la imagen de referencia.
+- Diseños del gato y del oso: pendientes.
 - ¿Cómo se gana o se pierde? (sobrevivir un tiempo, llegar a una salida, encontrar objetos...)
 - ¿Qué pasa si el conejo te alcanza? (muerte inmediata, vidas, golpes)
 - ¿Velocidades del jugador y del conejo? ¿Hay carrera o resistencia?
-- ¿Escenario? Se dejó un bosque de noche con niebla como punto de partida.
+- ¿Cómo es el edificio por dentro (oficinas, hospital, bodega...)? Se parte de pasillos deteriorados como en la referencia del conejo.
 - ¿Orientación? Se eligió horizontal (`mobile-landscape`), lo habitual en tercera persona con joystick; se puede cambiar a vertical.
 
 ## Plan actual
 
 <!-- Del agente. Lista corta y ordenada de bloques jugables del encargo en curso; se marca cada bloque al publicarlo. -->
 
-1. [x] Escena base: bosque nocturno con niebla, personaje provisional, joystick táctil, cámara en tercera persona orbitable.
-2. [ ] Conejo enemigo (tras recibir la imagen de referencia).
+1. [x] Escena base: personaje provisional, joystick táctil, cámara en tercera persona orbitable.
+2. [x] Entorno: calle con la entrada del edificio y su interior (pasillos y habitaciones); al entrar empieza la partida.
+3. [x] Modelo del conejo en Blender (prueba del flujo Blender ágil), integrado en la escena sin persecución todavía.
 
 ## Estado
 
 <!-- Del agente. Breve: qué se puede jugar ahora y problemas conocidos. -->
 
-- Jugable: título → caminar por el bosque con el joystick (mitad izquierda; aparece donde se apoya el pulgar) y girar la cámara arrastrando en la mitad derecha. Árboles con colisión y límite del mapa. Contador de tiempo y pausa. En escritorio, WASD/flechas para probar.
-- Sin enemigo ni condición de fin todavía (Terminar partida en la pausa lleva a la pantalla de fin).
+- Jugable: título → calle de noche frente al «Edificio Miraflores» (aviso «Entra al edificio») → al cruzar la puerta, esta se cierra y empieza el tiempo. Interior: recibidor, bodega, oficina, cuatro habitaciones y pasillos en bucle (mapa en `src/game/level.ts`, celdas de 2 m, con consultas para que las criaturas busquen caminos y 6 puntos de aparición). Colisión con muros y cajas; la cámara no atraviesa paredes. Joystick a la izquierda, cámara arrastrando a la derecha; WASD en escritorio.
+- Conejo: modelo de Blender (`art-source/conejo/build_conejo.py` → `public/models/conejo.glb`, 972 triángulos, 344 KB, animaciones `idle`, `walk`, `run`, `attack`). Por ahora está de pie en el pasillo principal frente al recibidor, en `idle`, y gira hacia el jugador; no persigue.
+- Decisiones provisionales del agente: letrero «Edificio Miraflores», puerta que se cierra sola, 5 lámparas apagadas y 2 que parpadean, luz tenue sobre el guardia, cápsula azul marino.
+- Rendimiento en escritorio con GPU Intel: 20–26 llamadas de dibujo, unos 7.700 triángulos, 5 luces puntuales. Falta medirlo en un teléfono.
 - Repositorio: https://github.com/claudioacordova-max/conejo-asesino. Falta conectar Cloudflare Workers Builds (Worker `conejo-asesino`, build `npm run build`, deploy `npx wrangler deploy`).
