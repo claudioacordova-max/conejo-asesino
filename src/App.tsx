@@ -6,7 +6,7 @@ import { isMobileTarget } from './game/target'
 import FpsMeter, { fpsEnabled } from './scene/FpsMeter'
 import GameClock from './scene/GameClock'
 import Player from './scene/Player'
-import Rabbit from './scene/Rabbit'
+import Creature from './scene/Creature'
 import World from './scene/World'
 import GameUi from './ui/GameUi'
 
@@ -19,7 +19,9 @@ export default function App() {
         <World />
         <Player />
         <Suspense fallback={null}>
-          <Rabbit />
+          <Creature name="conejo" />
+          <Creature name="gato" />
+          <Creature name="oso" />
         </Suspense>
         <GameClock />
         {fpsEnabled && <FpsMeter />}
