@@ -1,0 +1,9 @@
+{
+  // Despliegue como sitio estático en Cloudflare Workers. "name" debe coincidir con el nombre del Worker en el panel.
+  // El generador de la Factory escribe aquí el nombre del juego y su fecha de creación.
+  "name": "conejo-asesino",
+  "compatibility_date": "2026-12-10",
+  "assets": {
+    "directory": "./dist"
+  }
+}
