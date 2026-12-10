@@ -1,17 +1,24 @@
 import type { KeyboardControlsEntry } from '@react-three/drei'
 import { useGame } from './store'
 
-// Add the game's actions here; read held keys in the scene with useKeyboardControls().
+// The target is mobile (touch joystick + look drag). The keys only help when testing on a desktop browser.
 export enum Control {
   pause = 'pause',
+  forward = 'forward',
+  back = 'back',
+  left = 'left',
+  right = 'right',
 }
 
 // `up: false` = one-shot: drei fires onChange(true) once per physical press, not on key repeat.
-export const keyMap: KeyboardControlsEntry<Control>[] = [{ name: Control.pause, keys: ['Escape'], up: false }]
+export const keyMap: KeyboardControlsEntry<Control>[] = [
+  { name: Control.pause, keys: ['Escape'], up: false },
+  { name: Control.forward, keys: ['KeyW', 'ArrowUp'] },
+  { name: Control.back, keys: ['KeyS', 'ArrowDown'] },
+  { name: Control.left, keys: ['KeyA', 'ArrowLeft'] },
+  { name: Control.right, keys: ['KeyD', 'ArrowRight'] },
+]
 
-// One-shot actions on key press. Screen buttons handle Enter/Space natively.
-// Touch (mobile targets; see target.ts): there is no key map. Add on-screen controls (>= 44 design px) or R3F
-// pointer handlers on scene meshes that call the same store actions, e.g. onPointerDown={() => useGame.getState().hit()}.
 export function onControlChange(name: string, pressed: boolean) {
   if (pressed && name === Control.pause) useGame.getState().togglePause()
 }

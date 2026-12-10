@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { useGame } from '../game/store'
 import { isMobileTarget } from '../game/target'
-import { ClockIcon, CubeIcon } from './icons'
+import { ClockIcon } from './icons'
 
 // Full-screen overlays for each non-playing state. On desktop the first button takes focus for Enter/Space;
 // mobile targets are touch first, so no autofocus ring and no keyboard hint.
@@ -55,7 +55,6 @@ export function PauseScreen() {
 
 export function GameOverScreen() {
   const seconds = useGame((s) => Math.floor(s.elapsed))
-  const hits = useGame((s) => s.hits)
   const start = useGame((s) => s.start)
   const toTitle = useGame((s) => s.toTitle)
   return (
@@ -64,9 +63,6 @@ export function GameOverScreen() {
       <div className="screen-stats">
         <span aria-label="Tiempo">
           <ClockIcon /> {seconds}
-        </span>
-        <span aria-label="Clics en el cubo">
-          <CubeIcon /> {hits}
         </span>
       </div>
       <button type="button" className="ui-button ui-button-primary" autoFocus={autoFocus} onClick={start}>

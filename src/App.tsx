@@ -3,7 +3,9 @@ import { Canvas } from '@react-three/fiber'
 import { keyMap, onControlChange } from './game/input'
 import { isMobileTarget } from './game/target'
 import FpsMeter, { fpsEnabled } from './scene/FpsMeter'
-import PrototypeScene from './scene/PrototypeScene'
+import GameClock from './scene/GameClock'
+import Player from './scene/Player'
+import World from './scene/World'
 import GameUi from './ui/GameUi'
 
 // Game shell: canvas with the UI overlay on top. Extend it; do not wrap it in a page layout.
@@ -11,11 +13,10 @@ import GameUi from './ui/GameUi'
 export default function App() {
   const game = (
     <div className="game">
-      <Canvas className="game-canvas" camera={{ position: [3.5, 2.8, 4.5], fov: 45 }}>
-        <color attach="background" args={['#111827']} />
-        <ambientLight intensity={0.8} />
-        <directionalLight position={[4, 6, 3]} intensity={2} />
-        <PrototypeScene />
+      <Canvas className="game-canvas" dpr={[1, 1.75]} camera={{ position: [0, 3, 4.5], fov: 55, near: 0.1, far: 80 }}>
+        <World />
+        <Player />
+        <GameClock />
         {fpsEnabled && <FpsMeter />}
       </Canvas>
       <GameUi />

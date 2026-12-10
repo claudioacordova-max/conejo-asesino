@@ -284,3 +284,44 @@ html[data-target^='mobile'] body {
     display: grid;
   }
 }
+
+/* Touch controls (game-specific): left half joystick, right half camera drag. Below the HUD buttons. */
+.touch-controls {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+
+.touch-zone {
+  position: relative;
+  flex: 1;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.joystick {
+  position: absolute;
+  width: calc(104 * var(--ui-px));
+  height: calc(104 * var(--ui-px));
+  margin: calc(-52 * var(--ui-px)) 0 0 calc(-52 * var(--ui-px));
+  border: 2px solid rgb(255 255 255 / 0.22);
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.25);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.joystick-idle {
+  left: calc(110 * var(--ui-px));
+  bottom: calc(40 * var(--ui-px));
+  margin: 0;
+  opacity: 0.45;
+}
+
+.joystick-knob {
+  width: calc(46 * var(--ui-px));
+  height: calc(46 * var(--ui-px));
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.35);
+}

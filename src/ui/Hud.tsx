@@ -1,11 +1,10 @@
 import { useGame } from '../game/store'
 import { isMobileTarget } from '../game/target'
-import { ClockIcon, CubeIcon, PauseIcon } from './icons'
+import { ClockIcon, PauseIcon } from './icons'
 
-// HUD anchored to the viewport corners. Placeholder readouts: replace with the game's information.
+// HUD anchored to the stage corners: survival time and the always-visible pause button.
 export default function Hud() {
   const seconds = useGame((s) => Math.floor(s.elapsed))
-  const hits = useGame((s) => s.hits)
   const paused = useGame((s) => s.screen === 'paused')
   const togglePause = useGame((s) => s.togglePause)
 
@@ -26,11 +25,6 @@ export default function Hud() {
         >
           <PauseIcon />
         </button>
-      </div>
-
-      <div className="hud-corner hud-bottom-left panel" role="group" aria-label="Clics en el cubo">
-        <CubeIcon />
-        <span className="hud-value">{hits}</span>
       </div>
     </div>
   )

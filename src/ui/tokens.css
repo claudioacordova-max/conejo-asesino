@@ -7,23 +7,23 @@
   --font-ui: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
   --font-numeric: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 
-  --color-bg: #0b1120;
+  --color-bg: #07080b;
   --color-text: #f3f4f6;
-  --color-text-muted: #9aa6ba;
-  --color-accent: #6ee7b7;
-  --color-accent-strong: #34d399;
-  --color-on-accent: #052e22;
+  --color-text-muted: #9a9490;
+  --color-accent: #c8263a;
+  --color-accent-strong: #e03a4e;
+  --color-on-accent: #fff4f4;
   --color-focus: #fbbf24;
 
-  --panel-bg: rgb(11 17 32 / 0.72);
-  --panel-border: rgb(110 231 183 / 0.28);
+  --panel-bg: rgb(8 8 10 / 0.72);
+  --panel-border: rgb(200 38 58 / 0.3);
   --panel-radius: 0.6em;
-  --scrim: rgb(5 8 16 / 0.6);
+  --scrim: rgb(0 0 0 / 0.65);
 
-  --button-bg: #1d2a40;
-  --button-bg-hover: #273a57;
-  --button-bg-active: #15202f;
-  --button-border: #36507a;
+  --button-bg: #1c1a1d;
+  --button-bg-hover: #2a2629;
+  --button-bg-active: #141214;
+  --button-border: #4a3a3e;
   --button-text: var(--color-text);
   --button-primary-bg: var(--color-accent);
   --button-primary-bg-hover: var(--color-accent-strong);
