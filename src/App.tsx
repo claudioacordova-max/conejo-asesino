@@ -7,6 +7,7 @@ import FpsMeter, { fpsEnabled } from './scene/FpsMeter'
 import GameClock from './scene/GameClock'
 import Player from './scene/Player'
 import Creature from './scene/Creature'
+import KeyPickup from './scene/KeyPickup'
 import World from './scene/World'
 import GameUi from './ui/GameUi'
 
@@ -18,6 +19,7 @@ export default function App() {
       <Canvas className="game-canvas" dpr={[1, 1.75]} camera={{ position: [0, 3, 4.5], fov: 55, near: 0.1, far: 80 }}>
         <World />
         <Player />
+        <KeyPickup />
         <Suspense fallback={null}>
           <Creature name="conejo" />
           <Creature name="gato" />

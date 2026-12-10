@@ -246,6 +246,19 @@ export const DESK = (() => {
 
 export type Aabb = { minX: number; maxX: number; minZ: number; maxZ: number }
 
+/** Small table against the north wall, at the far end of the building from the entrance: the key lies on it. */
+export const KEY_TABLE = (() => {
+  const x = cellMin(14, 0).x // centred on the entrance axis, so the far end is straight ahead
+  const wallZ = cellMin(0, 1).z
+  return { minX: x - 0.6, maxX: x + 0.6, minZ: wallZ + 0.05, maxZ: wallZ + 0.75, h: 0.82 }
+})()
+export const KEY_SPOT = { x: (KEY_TABLE.minX + KEY_TABLE.maxX) / 2, z: (KEY_TABLE.minZ + KEY_TABLE.maxZ) / 2 }
+
+/** The player has walked back out onto the sidewalk. */
+export function isOutside(p: Point): boolean {
+  return p.z > ENTRANCE.outerZ + 0.4
+}
+
 /** Every prop the player collides with, besides the walls. */
 export const PROP_COLLIDERS: Aabb[] = [
   ...BOXES.filter((b) => b.y === 0).map((b) => ({
@@ -255,6 +268,7 @@ export const PROP_COLLIDERS: Aabb[] = [
     maxZ: b.z + b.d / 2 + 0.05,
   })),
   DESK,
+  KEY_TABLE,
   ...LAMPS.filter((l) => l.kind === 'street').map((l) => ({
     minX: l.x - 0.15,
     maxX: l.x + 0.15,

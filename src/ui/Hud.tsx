@@ -1,26 +1,32 @@
 import { useGame } from '../game/store'
 import { isMobileTarget } from '../game/target'
-import { ClockIcon, DoorIcon, PauseIcon } from './icons'
+import { DoorIcon, KeyIcon, PauseIcon } from './icons'
 
-// HUD anchored to the stage corners: survival time and the always-visible pause button.
-// Contextual: on the street, a small objective prompt at the top centre until the player walks in.
+// HUD anchored to the stage corners: the current objective at the top centre and the always-visible pause button.
 export default function Hud() {
-  const seconds = useGame((s) => Math.floor(s.elapsed))
   const paused = useGame((s) => s.screen === 'paused')
   const togglePause = useGame((s) => s.togglePause)
-  const onStreet = useGame((s) => s.phase === 'street')
+  const phase = useGame((s) => s.phase)
+  const hasKey = useGame((s) => s.hasKey)
+  const caught = useGame((s) => s.outcome === 'caught')
+
+  const objective =
+    phase === 'street'
+      ? { icon: <DoorIcon />, text: 'Entra al edificio' }
+      : hasKey
+        ? { icon: <KeyIcon />, text: 'Sal por la puerta principal' }
+        : { icon: <KeyIcon />, text: 'Busca la llave al fondo del edificio' }
 
   return (
     <div className="hud">
-      <div className="hud-corner hud-top-left panel" role="group" aria-label="Tiempo">
-        <ClockIcon />
-        <span className="hud-value">{seconds}</span>
-      </div>
-
-      {onStreet && (
-        <div className="hud-corner hud-top-center hud-prompt panel" role="status">
-          <DoorIcon />
-          <span>Entra al edificio</span>
+      {!caught && (
+        <div
+          className={`hud-corner hud-top-center hud-prompt panel${hasKey ? ' hud-prompt-key' : ''}`}
+          role="status"
+          key={objective.text}
+        >
+          {objective.icon}
+          <span>{objective.text}</span>
         </div>
       )}
 
@@ -29,7 +35,7 @@ export default function Hud() {
           type="button"
           className="ui-button ui-icon-button"
           aria-label={isMobileTarget ? 'Pausa' : 'Pausa (Esc)'}
-          disabled={paused}
+          disabled={paused || caught}
           onClick={togglePause}
         >
           <PauseIcon />

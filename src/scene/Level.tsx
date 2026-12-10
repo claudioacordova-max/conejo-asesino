@@ -32,7 +32,7 @@ import {
   isStreetChar,
   mulberry32,
 } from '../game/level'
-import { useGame } from '../game/store'
+import { entranceClosed, useGame } from '../game/store'
 import {
   asphaltTexture,
   cardboardTexture,
@@ -297,7 +297,7 @@ function EntranceDoor() {
   }, [run])
 
   useFrame((_, delta) => {
-    const closed = useGame.getState().phase === 'inside'
+    const closed = entranceClosed(useGame.getState())
     const goal = closed ? 0 : Math.PI / 2
     angle.current += (goal - angle.current) * Math.min(1, delta * 5)
     if (left.current) left.current.rotation.y = angle.current

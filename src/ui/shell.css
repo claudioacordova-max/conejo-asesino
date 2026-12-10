@@ -338,3 +338,20 @@ html[data-target^='mobile'] body {
   border-radius: 50%;
   background: rgb(255 255 255 / 0.35);
 }
+
+/* Objective change: a short pop so the new goal is noticed; the key goal in the warm key colour. */
+.hud-prompt {
+  animation: prompt-in 380ms ease-out;
+}
+
+.hud-prompt-key {
+  color: #ffd27a;
+  border-color: rgb(255 210 122 / 0.45);
+}
+
+@keyframes prompt-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -30%) scale(0.92);
+  }
+}

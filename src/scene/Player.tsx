@@ -1,11 +1,11 @@
 import { useAnimations, useGLTF, useKeyboardControls } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { Group, Object3D, SpotLight, Vector3, type AnimationAction, type Mesh } from 'three'
+import { Group, LoopOnce, Object3D, SpotLight, Vector3, type AnimationAction, type Mesh } from 'three'
 import { look, moveInput } from '../game/controls'
 import { Control } from '../game/input'
-import { START, cameraBlocked, collideCircle, hasEntered } from '../game/level'
-import { useGame } from '../game/store'
+import { KEY_SPOT, START, cameraBlocked, collideCircle, hasEntered, isOutside } from '../game/level'
+import { entranceClosed, isLive, useGame } from '../game/store'
 
 // Security guard (Blender model, art-source/guardia/build_guardia.py) with a third-person camera that orbits it.
 // Movement is camera-relative: pushing the joystick forward walks away from the camera.
@@ -21,6 +21,7 @@ const MODEL_URL = '/models/guardia.glb'
 const CLIP_WALK_SPEED = 1.4
 const CLIP_RUN_SPEED = 4
 const RUN_ABOVE = 2.4 // m/s: switch walk -> run
+const KEY_PICK_RADIUS = 1.3 // m from the key's table centre
 
 /** Player position on the ground, shared with the scene (lamp selection, later the creatures). */
 export const playerPosition = { x: START.x, z: START.z }
@@ -51,10 +52,10 @@ export default function Player() {
     if (!player) return
     const delta = Math.min(rawDelta, 0.1)
     const state = useGame.getState()
-    const closed = state.phase === 'inside'
+    const closed = entranceClosed(state)
 
-    if (state.screen !== 'playing') motion.speed = 0
-    if (state.screen === 'playing') {
+    if (!isLive(state)) motion.speed = 0
+    if (isLive(state)) {
       const keys = getKeys()
       let ix = moveInput.x + (keys.right ? 1 : 0) - (keys.left ? 1 : 0)
       let iy = moveInput.y + (keys.forward ? 1 : 0) - (keys.back ? 1 : 0)
@@ -78,7 +79,10 @@ export default function Player() {
 
       // Walls, props and (once inside) the closed main door.
       collideCircle(player.position, PLAYER_RADIUS, closed)
-      if (!closed && hasEntered(player.position, PLAYER_RADIUS)) state.enterBuilding()
+      if (state.phase === 'street' && hasEntered(player.position, PLAYER_RADIUS)) state.enterBuilding()
+      if (!state.hasKey && Math.hypot(player.position.x - KEY_SPOT.x, player.position.z - KEY_SPOT.z) < KEY_PICK_RADIUS)
+        state.pickKey()
+      if (state.hasKey && isOutside(player.position)) state.win()
     }
     playerPosition.x = player.position.x
     playerPosition.z = player.position.z
@@ -88,7 +92,7 @@ export default function Player() {
     const horiz = Math.cos(look.pitch)
     ray.set(Math.sin(look.yaw) * horiz, Math.sin(look.pitch), Math.cos(look.yaw) * horiz)
     // The target (head height above the player's centre) is always in open space, so distance 0 is always safe.
-    const inside = useGame.getState().phase === 'inside'
+    const inside = closed
     let free = CAMERA_DISTANCE
     for (let d = CAMERA_STEP; d <= CAMERA_DISTANCE; d += CAMERA_STEP) {
       if (cameraBlocked(target.x + ray.x * d, target.y + ray.y * d, target.z + ray.z * d, inside)) {
@@ -154,10 +158,15 @@ function GuardModel() {
   }, [scene, beam])
 
   useFrame(() => {
-    const name = motion.speed > RUN_ABOVE ? 'run' : motion.speed > 0 ? 'walk' : 'idle'
+    const caught = useGame.getState().outcome === 'caught'
+    const name = caught ? 'caught' : motion.speed > RUN_ABOVE ? 'run' : motion.speed > 0 ? 'walk' : 'idle'
     const next = actions[name]
     if (next && next !== current.current) {
-      next.reset().fadeIn(0.2).play()
+      if (caught) {
+        next.setLoop(LoopOnce, 1)
+        next.clampWhenFinished = true
+      }
+      next.reset().fadeIn(0.15).play()
       current.current?.fadeOut(0.2)
       current.current = next
     }
