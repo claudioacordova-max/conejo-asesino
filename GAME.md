@@ -45,4 +45,4 @@ Sin definir. Valores provisionales del agente, solo para poder moverse: velocida
 
 - Jugable: título → caminar por el bosque con el joystick (mitad izquierda; aparece donde se apoya el pulgar) y girar la cámara arrastrando en la mitad derecha. Árboles con colisión y límite del mapa. Contador de tiempo y pausa. En escritorio, WASD/flechas para probar.
 - Sin enemigo ni condición de fin todavía (Terminar partida en la pausa lleva a la pantalla de fin).
-- Sin repositorio remoto ni despliegue en Cloudflare todavía.
+- Repositorio: https://github.com/claudioacordova-max/conejo-asesino. Falta conectar Cloudflare Workers Builds (Worker `conejo-asesino`, build `npm run build`, deploy `npx wrangler deploy`).
