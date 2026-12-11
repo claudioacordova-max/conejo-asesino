@@ -136,6 +136,10 @@ export const PLACEMENTS: Placement[] = [
   { n: 'silla', c: 24, r: 17, rot: -0.7, tip: true },
   { n: 'planta_seca', c: 26, r: 17, wall: 'S', dx: 0.5 },
 
+  // Long side corridors along the building's outer walls (cols 1-2 west, 25-26 east): one wardrobe each, halfway.
+  { n: 'armario', c: 1, r: 8, wall: 'W' },
+  { n: 'armario', c: 26, r: 8, wall: 'E' },
+
   // Reception and corridors: a few touches.
   { n: 'planta_seca', c: 10, r: 15, wall: 'N', dx: -0.4 },
   { n: 'letrero_mojado', c: 8, r: 13, dz: 0.4, rot: 0.3 },
