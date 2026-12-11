@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { resetControls } from './controls'
+import { KEY_SPOTS } from './level'
 
 // Screen state machine: title -> playing <-> paused -> gameover -> playing | title.
 export type Screen = 'title' | 'playing' | 'paused' | 'gameover'
@@ -18,6 +19,16 @@ type GameState = {
   hasKey: boolean
   outcome: Outcome
   caughtBy: string | null
+  keySpot: number // index in KEY_SPOTS, drawn at the start of every run
+  hiddenIn: number | null // index in HIDE_SPOTS while hidden
+  seenBy: string[] // creatures that saw the guard get into the current hiding place
+  unhiddenAt: number // elapsed time when the guard last came out
+  revealedSpot: number | null // hiding place the guard was pulled out of
+  nearSpot: number | null // hiding place within reach (drives the action button)
+  spotted: boolean // an awake creature sees the guard (warning on the hide button)
+  hide: (spot: number, seenBy: string[]) => void
+  unhide: () => void
+  setNear: (spot: number | null, spotted: boolean) => void
   start: () => void
   enterBuilding: () => void
   pickKey: () => void
@@ -30,7 +41,20 @@ type GameState = {
 }
 
 const MAX_STEP = 0.1 // seconds
-const freshRun = { phase: 'street' as Phase, elapsed: 0, hasKey: false, outcome: null as Outcome, caughtBy: null }
+const freshRun = {
+  phase: 'street' as Phase,
+  elapsed: 0,
+  hasKey: false,
+  outcome: null as Outcome,
+  caughtBy: null,
+  hiddenIn: null,
+  seenBy: [],
+  unhiddenAt: -Infinity,
+  revealedSpot: null,
+  nearSpot: null,
+  spotted: false,
+}
+const drawKeySpot = () => Math.floor(Math.random() * KEY_SPOTS.length)
 let caughtTimer: ReturnType<typeof setTimeout> | undefined
 
 /** The main door blocks the way once the player is inside, until they hold the key. */
@@ -47,23 +71,28 @@ export function isLive(s: { screen: Screen; outcome: Outcome }) {
 export const useGame = create<GameState>()((set, get) => ({
   screen: 'title',
   run: 0,
+  keySpot: 0,
   ...freshRun,
   start: () => {
     clearTimeout(caughtTimer)
     resetControls()
-    set((s) => ({ screen: 'playing', ...freshRun, run: s.run + 1 }))
+    set((s) => ({ screen: 'playing', ...freshRun, keySpot: drawKeySpot(), run: s.run + 1 }))
   },
   enterBuilding: () => set((s) => (isLive(s) && s.phase === 'street' ? { phase: 'inside' } : {})),
   pickKey: () => set((s) => (isLive(s) && !s.hasKey ? { hasKey: true } : {})),
   win: () => set((s) => (isLive(s) && s.hasKey ? { outcome: 'won', screen: 'gameover' } : {})),
   caught: (by) => {
     if (!isLive(get())) return
-    set({ outcome: 'caught', caughtBy: by })
+    set((s) => ({ outcome: 'caught', caughtBy: by, revealedSpot: s.hiddenIn, hiddenIn: null }))
     clearTimeout(caughtTimer)
     caughtTimer = setTimeout(() => {
       if (get().outcome === 'caught') set({ screen: 'gameover' })
     }, CAUGHT_DELAY * 1000)
   },
+  hide: (spot, seenBy) =>
+    set((s) => (isLive(s) && s.phase === 'inside' && s.hiddenIn === null ? { hiddenIn: spot, seenBy } : {})),
+  unhide: () => set((s) => (isLive(s) && s.hiddenIn !== null ? { hiddenIn: null, seenBy: [], unhiddenAt: s.elapsed } : {})),
+  setNear: (nearSpot, spotted) => set((s) => (s.nearSpot === nearSpot && s.spotted === spotted ? {} : { nearSpot, spotted })),
   togglePause: () =>
     set((s) =>
       s.outcome !== null
@@ -83,3 +112,6 @@ export const useGame = create<GameState>()((set, get) => ({
   tick: (delta) =>
     set((s) => (isLive(s) && s.phase === 'inside' ? { elapsed: s.elapsed + Math.min(delta, MAX_STEP) } : {})),
 }))
+
+// Dev only: the browser console can read and drive the game state when testing.
+if (import.meta.env.DEV) (window as unknown as { __game?: typeof useGame }).__game = useGame

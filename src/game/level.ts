@@ -10,25 +10,28 @@
 //   v  sidewalk                           =  road
 //   P  player start (sidewalk)            F  street lamp post (sidewalk)
 //   X  street boundary: the dark buildings around the street (blocked)
+import { PLACEMENTS, propDef, type HideKind, type Placement, type Wall } from './rooms'
+export type { HideKind }
+
 export const LEVEL_MAP = [
   '############################', //  0  north corridor below
   '#..........................#', //  1
   '#..........................#', //  2
   '#..####D##d##..#####D####..#', //  3
-  '#..#C.....b.#..#.......b#..#', //  4  rooms A1 | B1
+  '#..#........#..#........#..#', //  4  rooms A1 (archive) | B1 (meeting room)
   '#..D........#..#........D..#', //  5
-  '#..#b.......#..#.....C..#..#', //  6
+  '#..#........#..#.....C..#..#', //  6
   '#..######D###..##D#######..#', //  7
-  '#..#........#..#b.......#..#', //  8  rooms A2 | B2
+  '#..#........#..#........#..#', //  8  rooms A2 (empty) | B2 (open-plan office)
   '#..#...C....D..#........D..#', //  9
   '#..#b......b#..#......C.#..#', // 10
   '#..###D######..####D##d##..#', // 11
   'd..........................#', // 12  main corridor
   '#..........................d', // 13
   '####D##d####....#######D####', // 14
-  '#bb......#........#......bb#', // 15  storage | reception | office
-  '#b.......#......RR#......C.#', // 16
-  '#........#........#b.......#', // 17
+  '#........#........#........#', // 15  maintenance | reception | office
+  '#........#......RR#......C.#', // 16
+  '#........#........#........#', // 17
   '#############EE#############', // 18  facade with the main entrance
   'XvvvvvvvvvvvvvvvvvvvvvvvvvvX', // 19  sidewalk
   'XvvvvvvvvvvvvvvvvvvvvvvvvvvX', // 20
@@ -95,7 +98,90 @@ export function isBlocked(col: number, row: number, entranceClosed: boolean): bo
 /** Navigation for the creatures: free interior floor only (no street, no closed entrance, no props). */
 export function isWalkable(col: number, row: number): boolean {
   const ch = cellAt(col, row)
-  return ch === '.' || ch === 'C' || ch === 'D'
+  return (ch === '.' || ch === 'C' || ch === 'D') && !NAV_BLOCKED.has(row * COLS + col)
+}
+
+// ---- Furniture (game/rooms.ts) ---------------------------------------------------------------------------------
+
+export type Placed = Placement & {
+  x: number // world centre of the footprint
+  z: number
+  rotY: number
+  hx: number // half extents of the rotated footprint (axis-aligned)
+  hz: number
+  def: ReturnType<typeof propDef>
+}
+
+const WALL_YAW: Record<Wall, number> = { N: 0, S: Math.PI, W: Math.PI / 2, E: -Math.PI / 2 }
+const WALL_GAP = 0.03
+
+/** Every prop with its world placement. */
+export const PLACED: Placed[] = PLACEMENTS.map((pl) => {
+  const def = propDef(pl.n)
+  const rotY = (pl.wall ? WALL_YAW[pl.wall] : 0) + (pl.rot ?? 0)
+  const c = Math.abs(Math.cos(rotY))
+  const s = Math.abs(Math.sin(rotY))
+  const hx = (c * def.w + s * def.d) / 2
+  const hz = (s * def.w + c * def.d) / 2
+  const min = cellMin(pl.c, pl.r)
+  let x = min.x + CELL / 2
+  let z = min.z + CELL / 2
+  if (pl.wall === 'N') z = min.z + hz + WALL_GAP
+  if (pl.wall === 'S') z = min.z + CELL - hz - WALL_GAP
+  if (pl.wall === 'W') x = min.x + hx + WALL_GAP
+  if (pl.wall === 'E') x = min.x + CELL - hx - WALL_GAP
+  return { ...pl, x: x + (pl.dx ?? 0), z: z + (pl.dz ?? 0), rotY, hx, hz, def }
+})
+
+const TALL_PROPS = PLACED.filter((p) => !p.tip && p.def.h > 1.2)
+
+// Cells the creatures walk around: the ones under big props.
+const NAV_BLOCKED = new Set<number>()
+for (const p of PLACED) {
+  if (!p.def.nav || p.tip) continue
+  const a = worldToCell(p.x - p.hx + 0.15, p.z - p.hz + 0.15)
+  const b = worldToCell(p.x + p.hx - 0.15, p.z + p.hz - 0.15)
+  for (let row = a.row; row <= b.row; row++) for (let col = a.col; col <= b.col; col++) NAV_BLOCKED.add(row * COLS + col)
+}
+
+/** A point of a prop given in its own frame (lx across its width, lz towards its front). */
+function propPoint(p: Placed, lx: number, lz: number): Point {
+  const c = Math.cos(p.rotY)
+  const s = Math.sin(p.rotY)
+  return { x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c }
+}
+
+export type HideSpot = {
+  kind: HideKind
+  prop: Placed
+  front: Point // unit vector the hiding place opens towards
+  entry: Point // where the guard stands to get in, and comes out
+}
+
+/** Desks to crawl under and wardrobes to step into. */
+export const HIDE_SPOTS: HideSpot[] = PLACED.filter((p) => p.def.hide && !p.tip).map((p) => ({
+  kind: p.def.hide!,
+  prop: p,
+  front: { x: Math.sin(p.rotY), z: Math.cos(p.rotY) },
+  entry: propPoint(p, 0, p.def.d / 2 + 0.5),
+}))
+
+/** Where the key can lie: one of these is drawn at the start of every run. */
+export const KEY_SPOTS: (Point & { y: number })[] = PLACED.filter((p) => p.key).map((p) => ({
+  ...propPoint(p, p.keyX ?? 0, 0.05),
+  y: p.def.top ?? p.def.h,
+}))
+
+/** Free line between two points on the floor plan (walls and closed doors block it, open doorways do not). */
+export function lineOfSight(a: Point, b: Point): boolean {
+  const dx = b.x - a.x
+  const dz = b.z - a.z
+  const steps = Math.ceil(Math.hypot(dx, dz) / 0.3)
+  for (let i = 1; i < steps; i++) {
+    const c = worldToCell(a.x + (dx * i) / steps, a.z + (dz * i) / steps)
+    if (SOLID.has(cellAt(c.col, c.row))) return false
+  }
+  return true
 }
 
 const STEPS: readonly Cell[] = [
@@ -246,14 +332,6 @@ export const DESK = (() => {
 
 export type Aabb = { minX: number; maxX: number; minZ: number; maxZ: number }
 
-/** Small table against the north wall, at the far end of the building from the entrance: the key lies on it. */
-export const KEY_TABLE = (() => {
-  const x = cellMin(14, 0).x // centred on the entrance axis, so the far end is straight ahead
-  const wallZ = cellMin(0, 1).z
-  return { minX: x - 0.6, maxX: x + 0.6, minZ: wallZ + 0.05, maxZ: wallZ + 0.75, h: 0.82 }
-})()
-export const KEY_SPOT = { x: (KEY_TABLE.minX + KEY_TABLE.maxX) / 2, z: (KEY_TABLE.minZ + KEY_TABLE.maxZ) / 2 }
-
 /** The player has walked back out onto the sidewalk. */
 export function isOutside(p: Point): boolean {
   return p.z > ENTRANCE.outerZ + 0.4
@@ -268,7 +346,12 @@ export const PROP_COLLIDERS: Aabb[] = [
     maxZ: b.z + b.d / 2 + 0.05,
   })),
   DESK,
-  KEY_TABLE,
+  ...PLACED.filter((p) => p.def.collide !== false && !p.tip).map((p) => ({
+    minX: p.x - p.hx,
+    maxX: p.x + p.hx,
+    minZ: p.z - p.hz,
+    maxZ: p.z + p.hz,
+  })),
   ...LAMPS.filter((l) => l.kind === 'street').map((l) => ({
     minX: l.x - 0.15,
     maxX: l.x + 0.15,
@@ -340,6 +423,10 @@ export function collideCircle(p: Point, radius: number, entranceClosed: boolean)
 /** True where the camera must not be: inside walls (with padding), above the ceiling or under a lintel. */
 export function cameraBlocked(x: number, y: number, z: number, entranceClosed: boolean, pad = 0.28): boolean {
   if (y < 0.25) return true
+  // Tall furniture (shelves, wardrobes, whiteboard...) would fill the view from inside.
+  for (const p of TALL_PROPS) {
+    if (y < p.def.h + 0.1 && Math.abs(x - p.x) < p.hx + 0.12 && Math.abs(z - p.z) < p.hz + 0.12) return true
+  }
   for (const [ox, oz] of [
     [0, 0],
     [pad, 0],

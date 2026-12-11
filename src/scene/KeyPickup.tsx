@@ -1,19 +1,18 @@
 import { useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
 import { Group, type PointLight } from 'three'
-import { KEY_SPOT, KEY_TABLE } from '../game/level'
+import { KEY_SPOTS } from '../game/level'
 import { useGame } from '../game/store'
 
-// The exit key on a small table at the far end of the building. It bobs and glows faintly so it reads in the dark
-// north corridor; once taken it disappears (the light only dims to zero: removing a light recompiles shaders).
-const LEG = 0.05
+// The exit key, on one of the tables or desks of KEY_SPOTS (drawn anew every run; the furniture is in Furniture.tsx).
+// It bobs and glows faintly so it reads in the dark; once taken it disappears (the light only dims to zero: removing
+// a light recompiles shaders).
 
 export default function KeyPickup() {
   const key = useRef<Group>(null)
   const glow = useRef<PointLight>(null)
-  const w = KEY_TABLE.maxX - KEY_TABLE.minX
-  const d = KEY_TABLE.maxZ - KEY_TABLE.minZ
-  const h = KEY_TABLE.h
+  const spot = KEY_SPOTS[useGame((s) => s.keySpot)]
+  const h = spot.y
 
   useFrame(({ clock }) => {
     const taken = useGame.getState().hasKey
@@ -27,23 +26,7 @@ export default function KeyPickup() {
   })
 
   return (
-    <group position={[KEY_SPOT.x, 0, KEY_SPOT.z]}>
-      {/* Table: top and four legs. */}
-      <mesh position={[0, h - 0.03, 0]}>
-        <boxGeometry args={[w, 0.06, d]} />
-        <meshStandardMaterial color="#4a3a2c" roughness={0.8} />
-      </mesh>
-      {[
-        [-1, -1],
-        [1, -1],
-        [-1, 1],
-        [1, 1],
-      ].map(([sx, sz]) => (
-        <mesh key={`${sx}${sz}`} position={[sx * (w / 2 - LEG), (h - 0.06) / 2, sz * (d / 2 - LEG)]}>
-          <boxGeometry args={[LEG, h - 0.06, LEG]} />
-          <meshStandardMaterial color="#3a2d22" roughness={0.8} />
-        </mesh>
-      ))}
+    <group position={[spot.x, 0, spot.z]}>
       {/* The key: ring bow, shaft and two teeth, brass with a little emission. */}
       <group ref={key} rotation={[0, 0, 0]}>
         <group rotation={[0, 0, Math.PI / 2]}>
@@ -65,7 +48,7 @@ export default function KeyPickup() {
           </mesh>
         </group>
       </group>
-      <pointLight ref={glow} position={[0, h + 0.5, 0.3]} color="#ffd27a" intensity={1.6} distance={4} decay={1.6} />
+      <pointLight ref={glow} position={[0, h + 0.5, 0]} color="#ffd27a" intensity={1.6} distance={4} decay={1.6} />
     </group>
   )
 }

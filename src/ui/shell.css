@@ -355,3 +355,81 @@ html[data-target^='mobile'] body {
     transform: translate(-50%, -30%) scale(0.92);
   }
 }
+
+/* Hide / come out: a round contextual button where the right thumb rests, above the camera drag zone. Red tint and
+   a warning line when a creature is watching (it would see the guard get in). */
+.hud-action {
+  position: absolute;
+  right: calc(56 * var(--ui-px));
+  bottom: calc(44 * var(--ui-px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  pointer-events: auto;
+  animation: action-in 200ms ease-out;
+}
+
+.hud-action .ui-button {
+  flex-direction: column;
+  gap: calc(2 * var(--ui-px));
+  width: calc(84 * var(--ui-px));
+  height: calc(84 * var(--ui-px));
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
+  border-color: rgb(255 255 255 / 0.35);
+  background: rgb(20 18 20 / 0.78);
+  font-size: 0.82em;
+}
+
+.hud-action .ui-button .icon {
+  width: 1.6em;
+  height: 1.6em;
+}
+
+.hud-action-warn .ui-button {
+  border-color: var(--color-accent-strong);
+  color: #ffb3bc;
+}
+
+.hud-action-note {
+  font-size: 0.75em;
+  font-weight: 700;
+  color: #ffb3bc;
+  text-shadow: 0 1px 3px #000;
+  white-space: nowrap;
+}
+
+@keyframes action-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+/* What the hidden guard sees: dark edges, plus the desk's underside or the wardrobe's door slats. Never takes input. */
+.hide-view {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: hide-in 300ms ease-out;
+}
+
+.hide-view-escritorio {
+  background:
+    linear-gradient(to bottom, #050404 0 14%, rgb(5 4 4 / 0.7) 20%, transparent 32%),
+    radial-gradient(ellipse 75% 70% at 50% 60%, transparent 55%, rgb(0 0 0 / 0.85) 100%);
+}
+
+.hide-view-armario {
+  background:
+    radial-gradient(ellipse 60% 55% at 50% 50%, transparent 45%, rgb(0 0 0 / 0.92) 100%),
+    repeating-linear-gradient(to bottom, rgb(6 6 6 / 0.96) 0 calc(14 * var(--ui-px)), transparent calc(14 * var(--ui-px)) calc(26 * var(--ui-px)));
+}
+
+@keyframes hide-in {
+  from {
+    opacity: 0;
+  }
+}

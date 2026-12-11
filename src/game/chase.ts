@@ -1,21 +1,26 @@
-import { COLS, ROWS, cellCenter, walkableNeighbors, worldToCell, type Point } from './level'
+import { COLS, ROWS, cellCenter, isWalkable, walkableNeighbors, worldToCell, type Cell, type Point } from './level'
 
-// Path-finding for the creatures: a breadth-first distance field from the player's cell over the walkable grid.
-// Every creature walks downhill on it. Recomputed only when the player changes cell (the grid is 28 x 27).
+// Path-finding for the creatures: breadth-first distance fields over the walkable grid (28 x 27), one per goal cell,
+// kept in a small cache. A creature walks downhill on the field of its goal (the player, a hiding place, a random
+// cell while it roams).
 const UNREACHED = Infinity
-const field = new Float32Array(ROWS * COLS).fill(UNREACHED)
-let fieldCol = -1
-let fieldRow = -1
+const CACHE_SIZE = 16
+const fields = new Map<number, Float32Array>()
 
 const index = (col: number, row: number) => row * COLS + col
 
-function rebuild(col: number, row: number) {
-  field.fill(UNREACHED)
-  fieldCol = col
-  fieldRow = row
-  // The player's own cell is the seed even when creatures cannot stand on it (a cell with boxes, the desk side).
+function fieldTo(col: number, row: number): Float32Array {
+  const key = index(col, row)
+  const cached = fields.get(key)
+  if (cached) {
+    fields.delete(key) // keep the most recently used last
+    fields.set(key, cached)
+    return cached
+  }
+  const field = new Float32Array(ROWS * COLS).fill(UNREACHED)
+  // The goal cell is the seed even when creatures cannot stand on it (a cell with props, the desk side).
   const queue: number[] = [col, row]
-  field[index(col, row)] = 0
+  field[key] = 0
   for (let head = 0; head < queue.length; head += 2) {
     const c = queue[head]
     const r = queue[head + 1]
@@ -27,18 +32,21 @@ function rebuild(col: number, row: number) {
       queue.push(n.col, n.row)
     }
   }
+  fields.set(key, field)
+  if (fields.size > CACHE_SIZE) fields.delete(fields.keys().next().value!)
+  return field
 }
 
 /**
- * Where a creature at `from` should head to reach the player at `player`: the player itself when it is in the same
- * or an adjacent cell, otherwise the centre of the neighbouring cell closest to the player. Null when unreachable.
+ * Where a creature at `from` should head to reach `goal`: the goal itself when it is in the same or an adjacent cell,
+ * otherwise the centre of the neighbouring cell closest to it. Null when unreachable.
  */
-export function chaseTarget(from: Point, player: Point): Point | null {
-  const pc = worldToCell(player.x, player.z)
-  if (pc.col !== fieldCol || pc.row !== fieldRow) rebuild(pc.col, pc.row)
+export function stepToward(from: Point, goal: Point): Point | null {
+  const g = worldToCell(goal.x, goal.z)
+  const field = fieldTo(g.col, g.row)
   const c = worldToCell(from.x, from.z)
   const here = field[index(c.col, c.row)]
-  if (here <= 1) return player
+  if (here <= 1) return goal
   let best: Point | null = null
   let bestD = here
   for (const n of walkableNeighbors(c.col, c.row)) {
@@ -49,4 +57,26 @@ export function chaseTarget(from: Point, player: Point): Point | null {
     }
   }
   return best
+}
+
+/** The way to the player. */
+export const chaseTarget = (from: Point, player: Point) => stepToward(from, player)
+
+let walkable: Cell[] | null = null
+
+/** A random walkable cell centre, optionally within `radius` cells (Manhattan) of `near`. */
+export function randomWalkable(near?: Point, radius = 3): Point {
+  walkable ??= (() => {
+    const out: Cell[] = []
+    for (let row = 0; row < ROWS; row++) for (let col = 0; col < COLS; col++) if (isWalkable(col, row)) out.push({ col, row })
+    return out
+  })()
+  let pool = walkable
+  if (near) {
+    const n = worldToCell(near.x, near.z)
+    const close = walkable.filter((c) => Math.abs(c.col - n.col) + Math.abs(c.row - n.row) <= radius)
+    if (close.length) pool = close
+  }
+  const c = pool[Math.floor(Math.random() * pool.length)]
+  return cellCenter(c.col, c.row)
 }

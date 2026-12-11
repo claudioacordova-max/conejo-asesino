@@ -14,7 +14,10 @@ Juego de terror en tercera persona para celular. Eres un guardia de seguridad qu
 
 - Vista en tercera persona.
 - Las criaturas persiguen al guardia; si una lo alcanza, pierde.
-- Hay una llave encima de una mesa al fondo del edificio; con la llave puede salir por la puerta principal y gana.
+- La llave aparece encima de una mesa o escritorio elegido al azar entre varios lugares del edificio, distinto en cada partida; con la llave puede salir por la puerta principal y gana.
+- El guardia puede esconderse debajo de un escritorio o dentro de un armario (primera versión, simple): las criaturas saben siempre dónde está salvo cuando está escondido. Si una criatura lo ve entrar, lo saca y pierde. Si no, lo pierden: lo buscan cerca del escondite y después rondan por el edificio. Al salir vuelven a perseguirlo (de inmediato las que lo ven salir).
+- El oso revisa los armarios que tiene cerca y el gato los escritorios; el conejo no revisa escondites.
+- Cada sala tiene identidad propia: archivo, mantenimiento, oficinas abandonadas, sala de reuniones y alguna sala vacía.
 - Sin contador de tiempo en pantalla.
 - El protagonista es un guardia de seguridad.
 - La partida comienza en la calle; el jugador entra al edificio que debe cuidar y ahí empieza el juego.
@@ -29,7 +32,8 @@ Sin definir. Valores provisionales del agente (en `src/scene/Player.tsx` y `src/
 
 - Guardia: hasta 4 m/s según el empuje del joystick.
 - Conejo: despierta a los 3 s de entrar, 3,2 m/s. Gato: a los 15 s, 3,5 m/s. Oso: a los 30 s, 2,6 m/s.
-- Te alcanzan a 0,85 m. La llave se recoge a 1,3 m de la mesa.
+- Te alcanzan a 0,85 m. La llave se recoge a 1,3 m; puede estar en 6 lugares (`src/game/rooms.ts`, marcados `key`).
+- Esconderse (`src/game/senses.ts`): botón a 1,1 m del escondite; una criatura te ve a menos de 10 m sin pared de por medio; buscan 8 s cerca del escondite; 3 s de gracia al salir; el oso y el gato revisan su escondite si pasan a menos de 3 m. Al buscar y rondar caminan a 1,5 m/s.
 
 ## Preguntas abiertas
 
@@ -50,15 +54,21 @@ Sin definir. Valores provisionales del agente (en `src/scene/Player.tsx` y `src/
 4. [x] Modelo del guardia en Blender con linterna, integrado como protagonista.
 5. [x] Modelos del gato y del oso en Blender (Gemini Neon por Antigravity).
 6. [x] Persecución, llave al fondo, salida para ganar y derrota al ser alcanzado; sin contador de tiempo.
+7. [x] Llave en un lugar al azar entre 6 mesas y escritorios.
+8. [x] Esconderse bajo escritorios y en armarios; criaturas que buscan y rondan; el oso revisa armarios y el gato escritorios.
+9. [x] Identidad de las salas con tres kits de muebles en Blender (Gemini por Antigravity): oficina, archivo y mantenimiento.
 
 ## Estado
 
 <!-- Del agente. Breve: qué se puede jugar ahora y problemas conocidos. -->
 
-- Jugable: título → calle de noche frente al «Edificio Miraflores» → al entrar, la puerta se cierra y el objetivo pasa a «Busca la llave al fondo del edificio». La llave brilla sobre una mesa al final del pasillo central (pasillo norte). Con la llave, la puerta se reabre («Sal por la puerta principal») y salir a la calle da «Escapaste». Si una criatura te alcanza, ataca, el guardia se cubre y aparece «Te atraparon». Interior: recibidor, bodega, oficina, cuatro habitaciones y pasillos en bucle (`src/game/level.ts`). Joystick a la izquierda, cámara arrastrando a la derecha; WASD en escritorio.
+- Jugable: título → calle de noche frente al «Edificio Miraflores» → al entrar, la puerta se cierra y el objetivo pasa a «Busca la llave». La llave brilla sobre una de 6 mesas o escritorios, elegida al azar en cada partida (pasillo norte, archivo, sala de reuniones, oficina abierta, mantenimiento y oficina del jefe). Con la llave, la puerta se reabre («Sal por la puerta principal») y salir a la calle da «Escapaste». Si una criatura te alcanza, ataca, el guardia se cubre y aparece «Te atraparon». Interior: recibidor, mantenimiento (antes bodega), oficina del jefe, archivo (A1), sala vacía con cajas (A2, conejo), sala de reuniones (B1, gato), oficina abierta (B2) y pasillos en bucle (`src/game/level.ts`; muebles en `src/game/rooms.ts`).
+- Esconderse: junto a un escritorio (3) o un armario (4) aparece el botón redondo «Esconderse» abajo a la derecha (tecla E en escritorio); en rojo con «Te están viendo» si una criatura despierta te ve. Bajo el escritorio la vista queda baja; en el armario, entre rejillas; se puede girar un poco la vista. Las puertas del armario se abren al entrar, al salir y cuando te sacan.
+- Criaturas (`src/scene/Creature.tsx`): cazar → si te ven entrar, ir a sacarte; si no, buscar 8 s cerca del escondite y rondar caminando; vuelven a cazar al salir (3 s de gracia). El oso revisa armarios y el gato escritorios a menos de 3 m.
+- Muebles: tres kits de Blender hechos en paralelo por Gemini (`art-source/kit_oficina`, `kit_archivo`, `kit_mantenimiento` → `public/models/kit_*.glb`; 2.602, 2.920 y 2.880 triángulos; 271, 327 y 386 KB; un material y una textura por kit). Cada kit se fusiona en una sola malla al cargar (3 llamadas de dibujo más las puertas de los armarios). Joystick a la izquierda, cámara arrastrando a la derecha; WASD en escritorio.
 - Conejo: modelo de Blender (`art-source/conejo/build_conejo.py` → `public/models/conejo.glb`, 972 triángulos, 344 KB, animaciones `idle`, `walk`, `run`, `attack`). - Gato (2,3 m, 1.012 triángulos, 364 KB) y oso (2,4 m, 1.048 triángulos, 377 KB): mismo esqueleto y animaciones que el conejo (`idle`, `walk`, `run`, `attack`); Componente común `src/scene/Creature.tsx`.
 - Persecución: cada criatura espera en su habitación (conejo en A2, gato en B1, oso en la oficina) y luego te busca siempre por el camino más corto de la cuadrícula (`src/game/chase.ts`), corriendo con su animación `run`.
 - Guardia: modelo de Blender (`art-source/guardia/build_guardia.py` → `public/models/guardia.glb`, 2.230 triángulos, 411 KB, animaciones `idle`, `walk`, `run`, `caught`). Pasa de `idle` a `walk` o `run` según cuánto se empuja el joystick (la velocidad ahora es proporcional al empuje, hasta 4 m/s). Su linterna lleva una luz real. `caught` se reproduce al ser alcanzado.
 - Decisiones provisionales del agente: letrero «Edificio Miraflores», puerta que se cierra sola, 5 lámparas apagadas y 2 que parpadean, luz tenue sobre el guardia.
-- Rendimiento en escritorio con GPU Intel: 20–26 llamadas de dibujo, unos 7.700 triángulos, 5 luces puntuales. Falta medirlo en un teléfono.
+- Rendimiento en escritorio con GPU Intel (antes de los muebles): 20–26 llamadas de dibujo, unos 7.700 triángulos, 5 luces puntuales. Los muebles suman unos 25.000 triángulos y unas 11 llamadas de dibujo; falta medirlo en un teléfono (`?fps`).
 - Repositorio: https://github.com/claudioacordova-max/conejo-asesino. Falta conectar Cloudflare Workers Builds (Worker `conejo-asesino`, build `npm run build`, deploy `npx wrangler deploy`).

@@ -7,6 +7,7 @@ import FpsMeter, { fpsEnabled } from './scene/FpsMeter'
 import GameClock from './scene/GameClock'
 import Player from './scene/Player'
 import Creature from './scene/Creature'
+import Furniture from './scene/Furniture'
 import KeyPickup from './scene/KeyPickup'
 import World from './scene/World'
 import GameUi from './ui/GameUi'
@@ -20,6 +21,9 @@ export default function App() {
         <World />
         <Player />
         <KeyPickup />
+        <Suspense fallback={null}>
+          <Furniture />
+        </Suspense>
         <Suspense fallback={null}>
           <Creature name="conejo" />
           <Creature name="gato" />

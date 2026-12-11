@@ -2,14 +2,30 @@ import { useAnimations, useGLTF } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Group, LoopOnce, type AnimationAction, type Mesh } from 'three'
-import { chaseTarget } from '../game/chase'
-import { cellCenter, type Point } from '../game/level'
+import { randomWalkable, stepToward } from '../game/chase'
+import { HIDE_SPOTS, cellCenter, lineOfSight, type HideKind, type Point } from '../game/level'
+import {
+  CHECK_RADIUS,
+  SEARCH_TIME,
+  UNHIDE_GRACE,
+  creatures,
+  playerPosition,
+  sees,
+  type CreatureName,
+} from '../game/senses'
 import { isLive, useGame } from '../game/store'
-import { playerPosition } from './Player'
 
 // Creatures modelled in Blender (art-source/<name>/build_<name>.py). Each waits in its room, then hunts the player
 // through the building along the grid path (game/chase.ts). Touching the player ends the run.
-export type CreatureName = 'conejo' | 'gato' | 'oso'
+//
+// While the guard hides (game/senses.ts), each awake creature is in one of these modes:
+//   hunt    knows where the guard is and runs at them (the normal state)
+//   reveal  saw the guard hide, or found its kind of hiding place: goes there and pulls the guard out
+//   search  lost the guard: runs to the hiding place's entry, then walks around it for SEARCH_TIME
+//   roam    walks from one random cell to another until the guard comes out
+export type { CreatureName }
+type Mode = 'sleep' | 'hunt' | 'reveal' | 'search' | 'roam'
+type Brain = { mode: Mode; goal: Point | null; searchUntil: number | null; centre: Point | null }
 
 type Config = {
   spawn: Point
@@ -28,9 +44,16 @@ const CLIP_RUN_SPEED = 5 // m/s the run clips were authored at
 const CATCH_DISTANCE = 0.85 // m between the creature and the player
 const TURN_RATE = 8
 const SEPARATION = 1.1 // m: creatures push apart so they do not merge into one
+const WALK_SPEED = 1.5 // m/s while searching or roaming
+const CLIP_WALK_SPEED = 1.4 // m/s the walk clips were authored at
+const REACHED = 0.4 // m: close enough to a goal
+const REVEAL_REACH = 1.0 // m from the hiding place's entry: the guard is pulled out
 
-/** Live creature positions, for separation between them. */
-const positions: Partial<Record<CreatureName, Point>> = {}
+/** Which hiding place each creature checks on its own (the rabbit checks none). */
+const CHECKS: Partial<Record<CreatureName, HideKind>> = { oso: 'armario', gato: 'escritorio' }
+
+const positions = creatures
+const brains: Partial<Record<CreatureName, Brain>> = {}
 
 const url = (name: CreatureName) => `/models/${name}.glb`
 
@@ -60,7 +83,8 @@ export default function Creature({ name }: { name: CreatureName }) {
   useLayoutEffect(() => {
     root.current?.position.set(cfg.spawn.x, 0, cfg.spawn.z)
     root.current?.rotation.set(0, Math.PI, 0)
-    positions[name] = { x: cfg.spawn.x, z: cfg.spawn.z }
+    positions[name] = { x: cfg.spawn.x, z: cfg.spawn.z, awake: false }
+    brains[name] = { mode: 'sleep', goal: null, searchUntil: null, centre: null }
   }, [run, cfg, name])
 
   const play = (clip: string, timeScale = 1) => {
@@ -84,23 +108,68 @@ export default function Creature({ name }: { name: CreatureName }) {
       else play('idle')
       return
     }
-    const hunting = state.phase === 'inside' && state.elapsed >= cfg.wakeAfter
-    if (!isLive(state) || !hunting) {
+    const awake = state.phase === 'inside' && state.elapsed >= cfg.wakeAfter
+    const brain = brains[name]!
+    const p = g.position
+    if (!isLive(state) || !awake) {
       play('idle')
       return
     }
 
-    const p = g.position
-    const dxp = playerPosition.x - p.x
-    const dzp = playerPosition.z - p.z
-    if (dxp * dxp + dzp * dzp < CATCH_DISTANCE * CATCH_DISTANCE) {
-      g.rotation.y = Math.atan2(dxp, dzp)
-      state.caught(name)
-      return
+    // Mode changes.
+    const hiddenIn = state.hiddenIn
+    const spot = hiddenIn === null ? null : HIDE_SPOTS[hiddenIn]
+    if (brain.mode === 'sleep') brain.mode = spot ? 'roam' : 'hunt'
+    if (spot) {
+      if (brain.mode === 'hunt') {
+        if (state.seenBy.includes(name)) brain.mode = 'reveal'
+        else Object.assign(brain, { mode: 'search', goal: spot.entry, centre: spot.entry, searchUntil: null })
+      }
+      if (
+        brain.mode !== 'reveal' &&
+        CHECKS[name] === spot.kind &&
+        Math.hypot(spot.entry.x - p.x, spot.entry.z - p.z) < CHECK_RADIUS &&
+        lineOfSight(p, spot.entry)
+      )
+        brain.mode = 'reveal'
+    } else if (brain.mode !== 'hunt') {
+      if (sees(p, playerPosition) || state.elapsed - state.unhiddenAt >= UNHIDE_GRACE) brain.mode = 'hunt'
     }
 
-    const target = chaseTarget(p, playerPosition)
+    // Goal and speed for the mode.
+    let goal: Point
+    let speed = cfg.speed
+    if (brain.mode === 'hunt') {
+      const dxp = playerPosition.x - p.x
+      const dzp = playerPosition.z - p.z
+      if (dxp * dxp + dzp * dzp < CATCH_DISTANCE * CATCH_DISTANCE) {
+        g.rotation.y = Math.atan2(dxp, dzp)
+        state.caught(name)
+        return
+      }
+      goal = playerPosition
+    } else if (brain.mode === 'reveal' && spot) {
+      if (Math.hypot(spot.entry.x - p.x, spot.entry.z - p.z) < REVEAL_REACH) {
+        g.rotation.y = Math.atan2(spot.prop.x - p.x, spot.prop.z - p.z)
+        state.caught(name)
+        return
+      }
+      goal = spot.entry
+    } else {
+      if (brain.mode === 'reveal') brain.mode = 'roam'
+      if (!brain.goal || Math.hypot(brain.goal.x - p.x, brain.goal.z - p.z) < REACHED) {
+        if (brain.mode === 'search' && brain.searchUntil === null) brain.searchUntil = state.elapsed + SEARCH_TIME
+        if (brain.mode === 'search' && state.elapsed > brain.searchUntil!) brain.mode = 'roam'
+        brain.goal = brain.mode === 'search' ? randomWalkable(brain.centre!, 3) : randomWalkable()
+      }
+      goal = brain.goal
+      // Running to where the guard vanished, walking while looking around or roaming.
+      if (brain.mode === 'roam' || brain.searchUntil !== null) speed = WALK_SPEED
+    }
+
+    const target = stepToward(p, goal)
     if (!target) {
+      brain.goal = null
       play('idle')
       return
     }
@@ -108,7 +177,7 @@ export default function Creature({ name }: { name: CreatureName }) {
     let mz = target.z - p.z
     const len = Math.hypot(mx, mz)
     if (len > 1e-4) {
-      const step = Math.min(len, cfg.speed * delta)
+      const step = Math.min(len, speed * delta)
       mx = (mx / len) * step
       mz = (mz / len) * step
     }
@@ -125,14 +194,15 @@ export default function Creature({ name }: { name: CreatureName }) {
     }
     p.x += mx
     p.z += mz
-    positions[name] = { x: p.x, z: p.z }
+    positions[name] = { x: p.x, z: p.z, awake: true }
 
     if (Math.hypot(mx, mz) > 1e-4) {
       const facing = Math.atan2(mx, mz)
       const diff = Math.atan2(Math.sin(facing - g.rotation.y), Math.cos(facing - g.rotation.y))
       g.rotation.y += diff * Math.min(1, TURN_RATE * delta)
     }
-    play('run', cfg.speed / CLIP_RUN_SPEED)
+    if (speed === WALK_SPEED) play('walk', speed / CLIP_WALK_SPEED)
+    else play('run', speed / CLIP_RUN_SPEED)
   })
 
   return (

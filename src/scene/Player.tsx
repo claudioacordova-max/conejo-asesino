@@ -4,7 +4,8 @@ import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Group, LoopOnce, Object3D, SpotLight, Vector3, type AnimationAction, type Mesh } from 'three'
 import { look, moveInput } from '../game/controls'
 import { Control } from '../game/input'
-import { KEY_SPOT, START, cameraBlocked, collideCircle, hasEntered, isOutside } from '../game/level'
+import { HIDE_SPOTS, KEY_SPOTS, START, cameraBlocked, collideCircle, hasEntered, isOutside } from '../game/level'
+import { nearestHideSpot, playerPosition, watchers } from '../game/senses'
 import { entranceClosed, isLive, useGame } from '../game/store'
 
 // Security guard (Blender model, art-source/guardia/build_guardia.py) with a third-person camera that orbits it.
@@ -21,10 +22,13 @@ const MODEL_URL = '/models/guardia.glb'
 const CLIP_WALK_SPEED = 1.4
 const CLIP_RUN_SPEED = 4
 const RUN_ABOVE = 2.4 // m/s: switch walk -> run
-const KEY_PICK_RADIUS = 1.3 // m from the key's table centre
+const KEY_PICK_RADIUS = 1.3 // m from the key
+// Hidden view: under a desk the eye is low, looking out from under the top; in a wardrobe it looks out through the
+// door's slats. The look drag turns the view at most this far either side of straight out.
+const HIDDEN_EYE = { escritorio: { y: 0.42, out: -0.08 }, armario: { y: 1.58, out: 0.06 } }
+const HIDDEN_YAW = 0.85
 
-/** Player position on the ground, shared with the scene (lamp selection, later the creatures). */
-export const playerPosition = { x: START.x, z: START.z }
+export { playerPosition }
 /** Current ground speed (m/s) and whether the body is drawn, read by the guard model each frame. */
 const motion = { speed: 0, showBody: true }
 
@@ -36,6 +40,7 @@ export default function Player() {
   const body = useRef<Group>(null)
   const cameraDistance = useRef(CAMERA_DISTANCE)
   const snapCamera = useRef(true)
+  const wasHidden = useRef<number | null>(null)
   const run = useGame((s) => s.run)
   const [, getKeys] = useKeyboardControls<Control>()
 
@@ -45,6 +50,9 @@ export default function Player() {
     playerPosition.x = START.x
     playerPosition.z = START.z
     snapCamera.current = true
+    wasHidden.current = null
+    // Dev only: lets the browser console move the guard when testing rooms.
+    if (import.meta.env.DEV) (window as unknown as { __guard?: unknown }).__guard = body.current
   }, [run])
 
   useFrame(({ camera }, rawDelta) => {
@@ -53,6 +61,40 @@ export default function Player() {
     const delta = Math.min(rawDelta, 0.1)
     const state = useGame.getState()
     const closed = entranceClosed(state)
+
+    // Hiding: the body waits at the hiding place's entry, invisible, and the camera looks out from inside.
+    const hidden = state.hiddenIn
+    if (hidden !== wasHidden.current) {
+      const spot = HIDE_SPOTS[hidden ?? wasHidden.current!]
+      player.position.set(spot.entry.x, 0, spot.entry.z)
+      player.rotation.y = Math.atan2(spot.front.x, spot.front.z)
+      if (hidden !== null) {
+        look.yaw = player.rotation.y + Math.PI // camera behind the eye, so the view looks out of the front
+        look.pitch = 0.24
+      }
+      snapCamera.current = true
+      wasHidden.current = hidden
+    }
+    if (hidden !== null) {
+      motion.speed = 0
+      motion.showBody = false
+      const spot = HIDE_SPOTS[hidden]
+      const eye = HIDDEN_EYE[spot.kind]
+      const out = Math.atan2(spot.front.x, spot.front.z) + Math.PI
+      const off = Math.atan2(Math.sin(look.yaw - out), Math.cos(look.yaw - out))
+      look.yaw = out + Math.max(-HIDDEN_YAW, Math.min(HIDDEN_YAW, off))
+      const reach = spot.prop.def.d / 2 + eye.out
+      camera.position.set(
+        spot.prop.x + spot.front.x * reach,
+        eye.y,
+        spot.prop.z + spot.front.z * reach,
+      )
+      target.set(camera.position.x - Math.sin(look.yaw), eye.y - (look.pitch - 0.24) * 0.6, camera.position.z - Math.cos(look.yaw))
+      camera.lookAt(target)
+      playerPosition.x = player.position.x
+      playerPosition.z = player.position.z
+      return
+    }
 
     if (!isLive(state)) motion.speed = 0
     if (isLive(state)) {
@@ -80,8 +122,11 @@ export default function Player() {
       // Walls, props and (once inside) the closed main door.
       collideCircle(player.position, PLAYER_RADIUS, closed)
       if (state.phase === 'street' && hasEntered(player.position, PLAYER_RADIUS)) state.enterBuilding()
-      if (!state.hasKey && Math.hypot(player.position.x - KEY_SPOT.x, player.position.z - KEY_SPOT.z) < KEY_PICK_RADIUS)
+      const key = KEY_SPOTS[state.keySpot]
+      if (!state.hasKey && Math.hypot(player.position.x - key.x, player.position.z - key.z) < KEY_PICK_RADIUS)
         state.pickKey()
+      const near = state.phase === 'inside' ? nearestHideSpot() : null
+      state.setNear(near, near !== null && watchers().length > 0)
       if (state.hasKey && isOutside(player.position)) state.win()
     }
     playerPosition.x = player.position.x
