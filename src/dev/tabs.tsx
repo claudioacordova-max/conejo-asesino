@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import {
   SOUNDS,
   audioState,
@@ -10,10 +10,12 @@ import {
   type SoundId,
   type SoundLog,
 } from '../audio/engine'
+import { BATTERY, beamFactor } from '../game/battery'
 import { beam } from '../game/controls'
-import type { Point } from '../game/level'
+import { ITEM_SPOTS, type Point } from '../game/level'
+import { LIGHT, guardLight, lightClock, rangeForLight } from '../game/light'
 import { PACE } from '../game/pace'
-import { PARAMS, brains, guardNoise, type CreatureName } from '../game/perception'
+import { PARAMS, beamBetrayal, brains, guardNoise, type CreatureName } from '../game/perception'
 import { playerPosition } from '../game/senses'
 import { useGame } from '../game/store'
 import { CREATURES } from '../scene/Creature'
@@ -113,7 +115,7 @@ function GuardTab() {
 }
 
 const PARAM_LABELS: [keyof typeof PARAMS, string][] = [
-  ['viewRange', 'vista (m)'],
+  ['viewRange', 'vista con luz (m)'],
   ['coneDeg', 'cono (°)'],
   ['fillNear', 'detección de cerca (s)'],
   ['fillFar', 'detección en el límite (s)'],
@@ -130,6 +132,117 @@ const PARAM_LABELS: [keyof typeof PARAMS, string][] = [
   ['searchRadius', 'radio de búsqueda (celdas)'],
   ['creatureWalk', 'criaturas caminando (m/s)'],
 ]
+
+const LIGHT_LABELS: [keyof typeof LIGHT, string][] = [
+  ['darkRange', 'vista a oscuras, moviéndose (m)'],
+  ['darkSneak', 'vista a oscuras, en sigilo (m)'],
+  ['darkStill', 'vista a oscuras, quieto (m)'],
+  ['beamReach', 'alcance del haz que delata (m)'],
+  ['beamSpread', 'muestras laterales del haz (rad)'],
+  ['beamNotice', 'mirar la luz antes de sospechar (s)'],
+  ['spotLitAbove', 'mancha ignorada con luz de zona ≥ (0–1)'],
+]
+
+const BATTERY_LABELS: [keyof typeof BATTERY, string][] = [
+  ['seconds', 'duración de una pila (s)'],
+  ['low', 'batería baja bajo (0–1)'],
+  ['maxSpare', 'pilas de repuesto máx.'],
+  ['warnEvery', 'aviso de batería baja cada (s)'],
+]
+
+function LightTab() {
+  const s = useGame.getState()
+  const pct = (v: number) => `${Math.round(v * 100)} %`
+  const lastBeam = beamBetrayal.last
+  return (
+    <div className="dev-light">
+      <dl>
+        <dt>luz de la zona</dt>
+        <dd>
+          <span className="dev-meter" title="luz de la zona">
+            <span style={{ width: `${guardLight.zone * 100}%`, background: '#ffd27a' }} />
+          </span>
+          {guardLight.zone.toFixed(2)} {guardLight.zone >= 0.5 ? '(iluminada)' : guardLight.zone > 0 ? '(penumbra)' : '(oscura)'}
+        </dd>
+        <dt>linterna</dt>
+        <dd className={guardLight.beamOn ? 'dev-yes' : ''}>
+          {guardLight.beamOn ? `encendida · haz ${pct(beamFactor(s.battery, lightClock.t))}` : s.flashlightOn ? 'sin carga' : 'apagada'}
+        </dd>
+        <dt>luz para los ojos</dt>
+        <dd>
+          {guardLight.lit.toFixed(2)} · {guardNoise.pace}
+        </dd>
+        <dt>alcance que resulta</dt>
+        <dd>{rangeForLight(guardLight.lit, guardNoise.pace, PARAMS.viewRange).toFixed(2)} m</dd>
+        {NAMES.map((n) => {
+          const b = brains[n]
+          return (
+            <Fragment key={n}>
+              <dt>{n}</dt>
+              <dd className={b?.beamSees ? 'dev-yes' : ''}>
+                {b
+                  ? `vista ${b.viewRange.toFixed(1)} m · ${MODE_LABEL[b.mode]} · luz vista ${pct(b.beam)}${b.beamSees ? ' (mira la mancha)' : ''}`
+                  : '—'}
+              </dd>
+            </Fragment>
+          )
+        })}
+        <dt>muestras del haz</dt>
+        <dd>{guardLight.samples.length ? guardLight.samples.map(pt).join(' ') : '—'}</dd>
+        <dt>el haz delató</dt>
+        <dd>
+          {lastBeam
+            ? `${lastBeam.name}, hace ${(now() - lastBeam.at).toFixed(1)} s · mancha ${pt(lastBeam.spot)} · guardia ${pt(lastBeam.from)} (${beamBetrayal.count} veces)`
+            : 'todavía no'}
+        </dd>
+        <dt>batería</dt>
+        <dd className={s.battery < BATTERY.low ? 'dev-warn' : ''}>
+          <span className="dev-meter" title="batería">
+            <span style={{ width: `${s.battery * 100}%`, background: s.battery < BATTERY.low ? '#ef4444' : '#ffd27a' }} />
+            <i style={{ left: `${BATTERY.low * 100}%` }} />
+          </span>
+          {pct(s.battery)} · {(s.battery * BATTERY.seconds).toFixed(0)} s de luz
+        </dd>
+        <dt>repuesto</dt>
+        <dd>
+          {s.spareCells} {s.spareCells === 1 ? 'pila' : 'pilas'}
+        </dd>
+        <dt>pilas</dt>
+        <dd>
+          {s.cellSpots.length
+            ? s.cellSpots.map((i) => `#${i} ${pt(ITEM_SPOTS[i])}${s.cellsTaken.includes(i) ? ' ✓' : ''}`).join(' · ')
+            : '—'}
+        </dd>
+        <dt>llave / cuchillo</dt>
+        <dd>
+          #{s.keySpot} {pt(ITEM_SPOTS[s.keySpot])} · #{s.knifeSpot} {pt(ITEM_SPOTS[s.knifeSpot])}
+        </dd>
+      </dl>
+      <div className="dev-sound-row">
+        <button
+          type="button"
+          className="dev-small"
+          onClick={() => useGame.setState((g) => ({ battery: Math.min(g.battery, BATTERY.low * 0.6) }))}
+        >
+          batería al 12 %
+        </button>
+        <button type="button" className="dev-small" onClick={() => useGame.setState({ battery: 0.02 })}>
+          batería al 2 %
+        </button>
+        <button type="button" className="dev-small" onClick={() => useGame.setState({ battery: 1 })}>
+          batería llena
+        </button>
+        <button
+          type="button"
+          className="dev-small"
+          onClick={() => useGame.setState((g) => ({ spareCells: Math.min(BATTERY.maxSpare, g.spareCells + 1) }))}
+        >
+          + pila de repuesto
+        </button>
+      </div>
+    </div>
+  )
+}
 
 const PACE_LABELS: [keyof typeof PACE, string][] = [
   ['sneakSpeed', 'guardia sigilo (m/s)'],
@@ -169,6 +282,12 @@ function ParamsTab() {
       ))}
       {PACE_LABELS.map(([k, label]) => (
         <NumberField key={k} label={label} get={() => PACE[k]} set={(v) => (PACE[k] = v)} />
+      ))}
+      {LIGHT_LABELS.map(([k, label]) => (
+        <NumberField key={k} label={label} get={() => LIGHT[k]} set={(v) => (LIGHT[k] = v)} />
+      ))}
+      {BATTERY_LABELS.map(([k, label]) => (
+        <NumberField key={k} label={label} get={() => BATTERY[k]} set={(v) => (BATTERY[k] = v)} />
       ))}
       {NAMES.map((n) => (
         <NumberField
@@ -277,6 +396,7 @@ export const DEV_TABS: DevTab[] = [
   { id: 'criaturas', label: 'Criaturas', render: () => <CreaturesTab /> },
   { id: 'guardia', label: 'Guardia', render: () => <GuardTab /> },
   { id: 'sonido', label: 'Sonido', render: () => <SoundTab /> },
+  { id: 'luz', label: 'Luz', render: () => <LightTab /> },
   { id: 'parametros', label: 'Parámetros', render: () => <ParamsTab /> },
   { id: 'registro', label: 'Registro', render: () => <LogTab /> },
 ]

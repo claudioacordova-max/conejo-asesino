@@ -14,6 +14,7 @@ import {
   SphereGeometry,
 } from 'three'
 import { LAMPS, WALL_H, isBlocked, worldToCell, type Lamp } from '../game/level'
+import { flicker, lightClock } from '../game/light'
 import { useGame } from '../game/store'
 import { playerPosition } from './Player'
 import { beamTexture, glowTexture } from './textures'
@@ -37,12 +38,7 @@ const style = (l: Lamp) =>
       ? { intensity: 26, distance: 12, pool: 5, beamBottom: 0 }
       : { intensity: 13, distance: 10, pool: 4, beamBottom: 1.5 }
 
-// Flicker: mostly on, with short irregular drop-outs.
-function flicker(t: number, seed: number) {
-  const a = Math.sin(t * 2.3 + seed) * Math.sin(t * 5.7 + seed * 2.1)
-  if (a > 0.55) return 0.08 + 0.1 * Math.abs(Math.sin(t * 60))
-  return 0.9 + 0.1 * Math.sin(t * 31 + seed)
-}
+// Flicker (game/light.ts): mostly on, with short irregular drop-outs; the creatures' eyes use the same one.
 
 // Grid line of sight (DDA-ish sampling), so a lamp behind a wall does not light this side of it.
 function lineOfSight(ax: number, az: number, bx: number, bz: number, closed: boolean) {
@@ -159,6 +155,7 @@ export default function Lamps() {
   useFrame(({ clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1)
     const t = clock.elapsedTime
+    lightClock.t = t
     const closed = useGame.getState().phase === 'inside'
 
     // Pick the nearest visible lamps every few frames.

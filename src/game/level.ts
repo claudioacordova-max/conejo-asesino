@@ -166,11 +166,16 @@ export const HIDE_SPOTS: HideSpot[] = PLACED.filter((p) => p.def.hide && !p.tip)
   entry: propPoint(p, 0, p.def.d / 2 + 0.5),
 }))
 
-/** Where the key can lie: one of these is drawn at the start of every run. */
-export const KEY_SPOTS: (Point & { y: number })[] = PLACED.filter((p) => p.key).map((p) => ({
-  ...propPoint(p, p.keyX ?? 0, 0.05),
-  y: p.def.top ?? p.def.h,
-}))
+const findSpot = (p: Placed) => ({ ...propPoint(p, p.keyX ?? 0, 0.05), y: p.def.top ?? p.def.h })
+
+/** Where the key can lie: one of these is drawn at the start of every run (and the knife on another). */
+export const KEY_SPOTS: (Point & { y: number })[] = PLACED.filter((p) => p.key).map(findSpot)
+
+/**
+ * Every place a find can lie: the key tables first (so a KEY_SPOTS index is the same index here), then the smaller
+ * places only for batteries (drawers, filing cabinets, crates, a cart). game/items.ts draws them per run.
+ */
+export const ITEM_SPOTS: (Point & { y: number })[] = [...KEY_SPOTS, ...PLACED.filter((p) => p.item && !p.key).map(findSpot)]
 
 /** Free line between two points on the floor plan (walls and closed doors block it, open doorways do not). */
 export function lineOfSight(a: Point, b: Point): boolean {

@@ -1,15 +1,22 @@
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
 import {
+  AdditiveBlending,
   CircleGeometry,
+  Color,
   DoubleSide,
   Group,
+  InstancedMesh,
   Mesh,
   MeshBasicMaterial,
+  Object3D,
   OctahedronGeometry,
+  PlaneGeometry,
   RingGeometry,
+  SphereGeometry,
   type BufferGeometry,
 } from 'three'
+import { LIGHT_RES, LIGHT_W, guardLight, lightAt, lightMap, sampleCenter } from '../game/light'
 import { PARAMS, brains, guardNoise, noises, type CreatureName } from '../game/perception'
 import { playerPosition } from '../game/senses'
 import { useGame } from '../game/store'
@@ -20,6 +27,8 @@ import { MODE_COLOR, useDev } from './devState'
 //   noise   the guard's footstep radius (straight line; the creatures measure it along the grid path) and the last
 //           one-off noise (hiding place, stab) for a moment
 //   points  each creature's last known point (diamond in its mode colour, high) and current goal (white, low)
+//   light   the light map (floor tiles, brighter = more lit; the flickering lamps pulse) and where the beam lands
+//           (yellow spheres: the spots the creatures can notice)
 // Unlit, fog-free and drawn last so they read in the dark; nothing here exists unless ?dev is on.
 const NAMES: CreatureName[] = ['conejo', 'gato', 'oso']
 const NOISE_SHOW = 1.5 // s a one-off noise ring stays
@@ -60,9 +69,49 @@ export default function DevScene() {
     const steps = add(new Mesh(ring, overlay('#38bdf8', 0.55)))
     const burst = add(new Mesh(ring, overlay('#f0abfc', 0.7)))
 
-    const update = () => {
+    // Light: every light-map sample with some light, as a floor tile tinted by its level (refreshed a few times per
+    // second, so the flickering lamps show), and the beam's samples as small spheres.
+    const litCells: number[] = []
+    for (let k = 0; k < lightMap.fixed.length; k++)
+      if (lightMap.fixed[k] > 0.02 || lightMap.flickering.some((f) => f.level[k] > 0.02)) litCells.push(k)
+    const tile = flat(new PlaneGeometry(LIGHT_RES * 0.92, LIGHT_RES * 0.92))
+    const tilesMat = overlay('#ffffff', 0.55)
+    tilesMat.blending = AdditiveBlending // unlit tiles add nothing
+    const tiles = new InstancedMesh(tile, tilesMat, litCells.length)
+    tiles.renderOrder = 9
+    tiles.frustumCulled = false
+    const o = new Object3D()
+    litCells.forEach((k, n) => {
+      const c = sampleCenter(k % LIGHT_W, Math.floor(k / LIGHT_W))
+      o.position.set(c.x, 0.04, c.z)
+      o.updateMatrix()
+      tiles.setMatrixAt(n, o.matrix)
+      tiles.setColorAt(n, new Color('#000000'))
+    })
+    root.add(tiles)
+    const dot = new SphereGeometry(0.14, 8, 6)
+    const beamDots = [0, 1, 2].map(() => add(new Mesh(dot, overlay('#fde047', 0.9)), 12))
+    const tint = new Color()
+    let sinceTiles = Infinity
+
+    const update = (_: unknown, delta: number) => {
       const draw = useDev.getState().draw
       const inside = useGame.getState().phase === 'inside'
+      tiles.visible = draw.light
+      sinceTiles += delta
+      if (draw.light && sinceTiles > 0.15) {
+        sinceTiles = 0
+        litCells.forEach((k, n) => {
+          const v = lightAt(sampleCenter(k % LIGHT_W, Math.floor(k / LIGHT_W)))
+          tiles.setColorAt(n, tint.setRGB(v, v * 0.8, v * 0.35))
+        })
+        if (tiles.instanceColor) tiles.instanceColor.needsUpdate = true
+      }
+      beamDots.forEach((d, i) => {
+        const q = guardLight.samples[i]
+        d.visible = draw.light && !!q
+        if (q) d.position.set(q.x, 0.25, q.z)
+      })
       if (PARAMS.coneDeg !== coneDeg) {
         coneDeg = PARAMS.coneDeg
         coneGeo.dispose()
@@ -104,6 +153,9 @@ export default function DevScene() {
       coneGeo.dispose()
       ring.dispose()
       diamond.dispose()
+      tile.dispose()
+      dot.dispose()
+      tiles.dispose()
       root.traverse((o) => ((o as Mesh).material as MeshBasicMaterial | undefined)?.dispose?.())
     }
     return { root, update, dispose }

@@ -1,6 +1,7 @@
 import { pathCells } from './chase'
 import { debugLog } from './debug'
 import { CELL, lineOfSight, type Point } from './level'
+import { LIGHT, guardLight, rangeForLight } from './light'
 import type { Pace } from './pace'
 
 // Creature perception (GAME.md, rules «Percepción» and «Sin ayudas en pantalla»). The creatures do not know where the
@@ -13,6 +14,9 @@ import type { Pace } from './pace'
 //   Hearing: the guard's steps make noise by pace (stealth, walk, run); getting in or out of a hiding place and the
 //   stab make one-off noises. Noise goes round walls: the distance is the grid path (BFS), not the straight line.
 //   Hearing gives suspicion toward the sound, never a hunt.
+//   Light (stage 14, light.ts): the range shrinks in the dark with the flashlight off (more when sneaking or still).
+//   The beam gives the guard away: a creature that watches a spot the beam lights (in its cone, free line) for
+//   LIGHT.beamNotice s, without seeing the guard, grows suspicious and walks to that spot.
 //
 // Pure module (no Three.js, no store): the creatures call perceive() every frame and the developer mode reads the
 // brains. Numbers marked (diseñador) come from GAME.md; the rest are the agent's provisional choices.
@@ -29,7 +33,7 @@ export type Mode =
 
 /** Live-tunable numbers (the developer mode edits this object). */
 export const PARAMS = {
-  viewRange: 12, // m, with light (diseñador); stage 14 modulates it through viewRangeFor
+  viewRange: 12, // m, with light (diseñador); viewRangeFor shrinks it in the dark (light.ts, LIGHT)
   coneDeg: 110, // degrees, whole cone (diseñador)
   fillNear: 0.3, // s to fill the meter close up (diseñador)
   fillFar: 1, // s to fill it at the edge of the range (diseñador)
@@ -49,10 +53,17 @@ export const PARAMS = {
 }
 // The guard's paces and speeds live in pace.ts (PACE).
 
-/** How far a creature sees right now. Stage 14 (light and darkness) scales this per creature and moment. */
+/**
+ * How far a creature sees the guard right now: the full range when the guard stands in a lamp's light or has the
+ * flashlight on, down to a few metres in the dark with it off (light.ts). The guard's light is the same for every
+ * creature; the parameters stay so a later stage can vary it per creature.
+ */
 export function viewRangeFor(_name: CreatureName, _at: Point, _target: Point): number {
-  return PARAMS.viewRange
+  return rangeForLight(guardLight.lit, guardNoise.pace, PARAMS.viewRange)
 }
+
+/** The last time the beam gave the guard away, for the developer mode. */
+export const beamBetrayal = { last: null as null | { name: CreatureName; spot: Point; from: Point; at: number }, count: 0 }
 
 // ---- Sight ---------------------------------------------------------------------------------------------------------
 
@@ -148,6 +159,8 @@ export type Brain = {
   speed: number // m/s it moves at
   facing: number // radians around Y
   viewRange: number // m, this frame
+  beam: number // 0..1: how long it has watched a spot lit by the guard's beam (1 = LIGHT.beamNotice s)
+  beamSees: boolean // sees a lit spot this frame
   x: number
   z: number
 }
@@ -169,6 +182,8 @@ export function newBrain(at: Point, facing: number): Brain {
     speed: 0,
     facing,
     viewRange: PARAMS.viewRange,
+    beam: 0,
+    beamSees: false,
     x: at.x,
     z: at.z,
   }
@@ -176,6 +191,8 @@ export function newBrain(at: Point, facing: number): Brain {
 
 export function resetPerception() {
   noises.length = 0
+  beamBetrayal.last = null
+  beamBetrayal.count = 0
   guardNoise.speed = 0
   guardNoise.push = 0
   guardNoise.pace = 'quieto'
@@ -249,6 +266,21 @@ export function perceive(name: CreatureName, b: Brain, s: Senses) {
   b.hearing = sound !== null
   if (sound) b.heard = { x: sound.x, z: sound.z, at: now }
 
+  // The beam: a lit spot it watches while not seeing the guard. Lit spots stand out, so it sees them at the full range.
+  let beamSpot: Point | null = null
+  b.beamSees = false
+  const calm = b.mode === 'patrol' || b.mode === 'suspect' || b.mode === 'search'
+  if (calm && !b.sees && !s.hidden) {
+    for (const q of guardLight.samples) {
+      if (canSee(pos, s.facing, q, PARAMS.viewRange)) {
+        beamSpot = q
+        break
+      }
+    }
+    b.beamSees = beamSpot !== null
+  }
+  b.beam = b.beamSees ? Math.min(1, b.beam + s.dt / LIGHT.beamNotice) : Math.max(0, b.beam - s.dt / PARAMS.drainTime)
+
   if (b.mode === 'hunt') {
     // While it sees the guard it follows them; when it loses them it runs on to the last place and searches there.
     if (b.sees) b.lastKnown = copy(player)
@@ -273,6 +305,20 @@ export function perceive(name: CreatureName, b: Brain, s: Senses) {
     b.lastKnown = copy(sound)
     if (fresh) debugLog(now, () => `${name} oyó ruido en ${fmt(sound)}`)
     setMode(name, b, 'suspect', now, 'sospecha, va a investigar')
+    return
+  }
+  if (beamSpot && b.beam >= 1) {
+    // Agent's choice (provisional): it walks to the lit spot, not to the guard. The spot lies ahead of the guard, so
+    // it comes their way, but switching the light off and slipping aside still works. It keeps following the spot
+    // while it watches it (the meter stays full).
+    const first = b.mode !== 'suspect' || !beamBetrayal.last || beamBetrayal.last.name !== name || now - beamBetrayal.last.at > 2
+    b.lastKnown = copy(beamSpot)
+    beamBetrayal.last = { name, spot: copy(beamSpot), from: copy(player), at: now }
+    if (first) {
+      beamBetrayal.count++
+      debugLog(now, () => `${name}: el haz te delató (mancha en ${fmt(beamSpot)})`)
+    }
+    setMode(name, b, 'suspect', now, 'vio la luz de la linterna, sospecha')
     return
   }
   if (b.mode === 'suspect' && b.lastKnown && Math.hypot(b.lastKnown.x - pos.x, b.lastKnown.z - pos.z) < PARAMS.reached)

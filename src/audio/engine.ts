@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { BATTERY } from '../game/battery'
 import { debugLog } from '../game/debug'
 import { HIDE_SPOTS, lineOfSight, type Point } from '../game/level'
 import { guardNoise, modeHooks, type CreatureName, type Pace } from '../game/perception'
@@ -43,6 +44,9 @@ export type SoundId =
   | 'cuchillo'
   | 'linterna-on'
   | 'linterna-off'
+  | 'pila'
+  | 'pila-baja'
+  | 'pila-agotada'
 
 type PlayArgs = { pitch: number; running: boolean }
 type SoundDef = {
@@ -69,6 +73,9 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
   cuchillo: { label: 'cuchillo', positional: false, peak: 0.3, play: (k, o, t) => S.knife(k, o, t) },
   'linterna-on': { label: 'linterna, encender', positional: false, peak: 0.32, play: (k, o, t) => S.flashlightClick(k, o, t, true) },
   'linterna-off': { label: 'linterna, apagar', positional: false, peak: 0.32, play: (k, o, t) => S.flashlightClick(k, o, t, false) },
+  pila: { label: 'pila, recoger', positional: false, peak: 0.26, play: (k, o, t) => S.battery(k, o, t) },
+  'pila-baja': { label: 'batería baja', positional: false, peak: 0.1, play: (k, o, t) => S.batteryLow(k, o, t) },
+  'pila-agotada': { label: 'batería agotada', positional: false, peak: 0.12, play: (k, o, t) => S.batteryDead(k, o, t) },
 }
 
 const AMBIENCE_LEVEL = 0.05 // building hum and fluorescent buzz: well under the sneaking steps' peak
@@ -328,6 +335,7 @@ export function creatureStep(name: CreatureName, at: Point, running: boolean) {
 // ---- Wiring --------------------------------------------------------------------------------------------------------
 
 let installed = false
+let lowWarnAt = -Infinity // elapsed time of the last low-battery buzz
 
 /** Installs the unlock gesture, pause and visibility handling, and the game event sounds. Call once at start-up. */
 export function initAudio() {
@@ -360,8 +368,21 @@ export function initAudio() {
     if (s.run !== prev.run) for (const k of Object.keys(voiceMemory)) delete voiceMemory[k as CreatureName]
     if (s.hasKey && !prev.hasKey) playSound('llave')
     if (s.hasKnife && !prev.hasKnife) playSound('cuchillo')
-    // Not when a new run or the title screen switches it back on.
-    if (s.flashlightOn !== prev.flashlightOn && s.run === prev.run && s.screen !== 'title') playSound(s.flashlightOn ? 'linterna-on' : 'linterna-off')
+    // Not when a new run or the title screen switches it back on. Run dry: the bulb dies instead of a click.
+    const sameRun = s.run === prev.run && s.screen !== 'title'
+    if (s.flashlightOn !== prev.flashlightOn && sameRun) {
+      if (!s.flashlightOn && s.battery <= 0 && prev.battery > 0) playSound('pila-agotada')
+      else playSound(s.flashlightOn ? 'linterna-on' : 'linterna-off')
+    }
+    // A battery picked up, or a spare put in when the charge was out.
+    if (sameRun && (s.cellsTaken.length > prev.cellsTaken.length || s.spareCells < prev.spareCells)) playSound('pila')
+    // Low battery: a short buzz when the charge falls under the threshold, then now and then while the light is on.
+    if (s.run !== prev.run) lowWarnAt = -Infinity
+    const low = s.flashlightOn && s.battery > 0 && s.battery < BATTERY.low && s.screen === 'playing'
+    if (low && (prev.battery >= BATTERY.low || s.elapsed - lowWarnAt >= BATTERY.warnEvery)) {
+      lowWarnAt = s.elapsed
+      playSound('pila-baja')
+    }
     // Not on a new run or on leaving to the title, which also clear the hiding place.
     if (s.hiddenIn !== prev.hiddenIn && s.run === prev.run && s.screen !== 'title') {
       const spot = HIDE_SPOTS[s.hiddenIn ?? prev.hiddenIn!]

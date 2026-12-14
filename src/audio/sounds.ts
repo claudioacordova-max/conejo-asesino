@@ -322,6 +322,56 @@ export function knife(k: Kit, out: AudioNode, t: number) {
 }
 
 /**
+ * Picking up a battery: the cell knocks against the guard's hand (a small hollow tock), then slides into the
+ * flashlight with a scrape and a spring click, and a soft metallic tick of the contact.
+ */
+export function battery(k: Kit, out: AudioNode, t: number) {
+  thump(k, out, t, 420 * vary(0.05), 0.16, 0.05)
+  const scrape = filterNode(k.c, out, 'bandpass', 2200, 1.5)
+  scrape.frequency.setValueAtTime(1600, t + 0.06)
+  scrape.frequency.exponentialRampToValueAtTime(3200, t + 0.2)
+  const g = gainNode(k.c, scrape)
+  ad(g.gain, t + 0.06, 0.04, 0.1, 0.12)
+  noise(k, g, t + 0.06, 0.2)
+  const click = filterNode(k.c, out, 'bandpass', 3800 * vary(0.05), 5)
+  const g2 = gainNode(k.c, click)
+  ad(g2.gain, t + 0.22, 0.001, 0.26, 0.02)
+  noise(k, g2, t + 0.22, 0.03)
+  const tick = gainNode(k.c, out)
+  ad(tick.gain, t + 0.23, 0.002, 0.04, 0.2)
+  osc(k.c, tick, 'sine', 2900 * vary(0.03), t + 0.22, 0.3)
+}
+
+/**
+ * Low battery: the flashlight's bulb buzzing and crackling for a moment (a filament about to go). A faint mains-like
+ * buzz through a band-pass, with a few dry crackles on top. Subtle: under the walking steps.
+ */
+export function batteryLow(k: Kit, out: AudioNode, t: number) {
+  const dur = 0.55 * vary(0.15)
+  const band = filterNode(k.c, out, 'bandpass', 1500, 2.5)
+  const g = gainNode(k.c, band)
+  g.gain.setValueAtTime(EPS, t)
+  g.gain.exponentialRampToValueAtTime(0.07, t + 0.05)
+  g.gain.setValueAtTime(0.07, t + dur * 0.6)
+  g.gain.exponentialRampToValueAtTime(EPS, t + dur)
+  const o = osc(k.c, g, 'sawtooth', 100, t, dur + 0.05)
+  const wobble = lfo(k.c, 9, 14, t, dur)
+  wobble.connect(o.frequency)
+  crunch(k, out, t + 0.04, 0.1, dur * 0.8, 6, 4200)
+}
+
+/** The flashlight dying: a last crackle and a falling buzz as the filament goes out. */
+export function batteryDead(k: Kit, out: AudioNode, t: number) {
+  crunch(k, out, t, 0.12, 0.12, 5, 4000)
+  const band = filterNode(k.c, out, 'bandpass', 1300, 2)
+  const g = gainNode(k.c, band)
+  ad(g.gain, t, 0.02, 0.08, 0.35)
+  const o = osc(k.c, g, 'sawtooth', 110, t, 0.45)
+  o.frequency.setValueAtTime(110, t)
+  o.frequency.exponentialRampToValueAtTime(45, t + 0.4)
+}
+
+/**
  * The flashlight switch: a short plastic click (a bright tick, then the slider's softer tock). Switching on ends a
  * little higher than switching off, so the ear can tell which way it went.
  */

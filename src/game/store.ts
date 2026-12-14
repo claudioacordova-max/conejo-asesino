@@ -1,8 +1,11 @@
 import { create } from 'zustand'
+import { pickBattery, stepBattery, toggleLight } from './battery'
 import { resetCombat } from './combat'
 import { resetControls } from './controls'
 import { devEnabled } from './debug'
-import { KEY_SPOTS } from './level'
+import { drawItems } from './items'
+import { ITEM_SPOTS, KEY_SPOTS } from './level'
+import { resetLight } from './light'
 import { resetPerception } from './perception'
 
 // Screen state machine: title -> playing <-> paused -> gameover -> playing | title.
@@ -22,8 +25,12 @@ type GameState = {
   hasKey: boolean
   outcome: Outcome
   caughtBy: string | null
-  keySpot: number // index in KEY_SPOTS, drawn at the start of every run
+  keySpot: number // index in KEY_SPOTS (and ITEM_SPOTS), drawn at the start of every run
   knifeSpot: number // another index in KEY_SPOTS: where the knife lies this run
+  cellSpots: number[] // indices in ITEM_SPOTS: where this run's batteries lie (never the key's or the knife's)
+  cellsTaken: number[] // the ones already picked up
+  battery: number // flashlight charge, 0..1 (one battery = BATTERY.seconds of light; game/battery.ts)
+  spareCells: number // spare batteries carried
   hasKnife: boolean
   stabAt: number // elapsed time the last stab started (drives the guard animation)
   stabHit: boolean | null // result of the last stab, once resolved
@@ -33,8 +40,9 @@ type GameState = {
   unhiddenAt: number // elapsed time when the guard last came out
   revealedSpot: number | null // hiding place the guard was pulled out of
   nearSpot: number | null // hiding place within reach (drives the action button)
-  flashlightOn: boolean // starts on every run; stage 14 makes it matter to the creatures
+  flashlightOn: boolean // starts on every run; goes off on its own when the battery runs out
   toggleFlashlight: () => void
+  pickCell: (spot: number) => void
   hide: (spot: number, seenBy: string[]) => void
   unhide: () => void
   setNear: (spot: number | null) => void
@@ -69,13 +77,12 @@ const freshRun = {
   stabHit: null as boolean | null,
   stabCooldownUntil: 0,
   flashlightOn: true,
+  battery: 1, // the guard starts with one battery in (diseñador)
+  spareCells: 0,
+  cellsTaken: [] as number[],
 }
-/** Key and knife on two different tables, drawn anew every run. */
-function drawSpots() {
-  const keySpot = Math.floor(Math.random() * KEY_SPOTS.length)
-  const knifeSpot = (keySpot + 1 + Math.floor(Math.random() * (KEY_SPOTS.length - 1))) % KEY_SPOTS.length
-  return { keySpot, knifeSpot }
-}
+/** Key and knife on two different tables and 2 or 3 batteries elsewhere, drawn anew every run (game/items.ts). */
+const drawSpots = () => drawItems(KEY_SPOTS.length, ITEM_SPOTS.length)
 let caughtTimer: ReturnType<typeof setTimeout> | undefined
 
 /** The main door blocks the way once the player is inside, until they hold the key. */
@@ -94,12 +101,14 @@ export const useGame = create<GameState>()((set, get) => ({
   run: 0,
   keySpot: 0,
   knifeSpot: 1,
+  cellSpots: [],
   ...freshRun,
   start: () => {
     clearTimeout(caughtTimer)
     resetControls()
     resetCombat()
     resetPerception()
+    resetLight()
     set((s) => ({ screen: 'playing', ...freshRun, ...drawSpots(), run: s.run + 1 }))
   },
   enterBuilding: () => set((s) => (isLive(s) && s.phase === 'street' ? { phase: 'inside' } : {})),
@@ -119,7 +128,18 @@ export const useGame = create<GameState>()((set, get) => ({
   hide: (spot, seenBy) =>
     set((s) => (isLive(s) && s.phase === 'inside' && s.hiddenIn === null ? { hiddenIn: spot, seenBy } : {})),
   unhide: () => set((s) => (isLive(s) && s.hiddenIn !== null ? { hiddenIn: null, seenBy: [], unhiddenAt: s.elapsed } : {})),
-  toggleFlashlight: () => set((s) => (isLive(s) ? { flashlightOn: !s.flashlightOn } : {})),
+  toggleFlashlight: () =>
+    set((s) => {
+      if (!isLive(s)) return {}
+      const c = toggleLight({ battery: s.battery, spare: s.spareCells, on: s.flashlightOn })
+      return { flashlightOn: c.on, battery: c.battery, spareCells: c.spare }
+    }),
+  pickCell: (spot) =>
+    set((s) => {
+      if (!isLive(s) || !s.cellSpots.includes(spot) || s.cellsTaken.includes(spot)) return {}
+      const c = pickBattery({ battery: s.battery, spare: s.spareCells, on: s.flashlightOn })
+      return { battery: c.battery, spareCells: c.spare, cellsTaken: [...s.cellsTaken, spot] }
+    }),
   setNear: (nearSpot) => set((s) => (s.nearSpot === nearSpot ? {} : { nearSpot })),
   togglePause: () =>
     set((s) =>
@@ -137,8 +157,15 @@ export const useGame = create<GameState>()((set, get) => ({
     set({ screen: 'title', ...freshRun })
   },
   // The clock only runs inside the building. Clamp the frame step so a throttled background tab does not add a jump.
+  // The battery drains on the same clock: only inside, only while playing, only with the flashlight on.
   tick: (delta) =>
-    set((s) => (isLive(s) && s.phase === 'inside' ? { elapsed: s.elapsed + Math.min(delta, MAX_STEP) } : {})),
+    set((s) => {
+      if (!isLive(s) || s.phase !== 'inside') return {}
+      const dt = Math.min(delta, MAX_STEP)
+      if (!s.flashlightOn) return { elapsed: s.elapsed + dt }
+      const c = stepBattery({ battery: s.battery, spare: s.spareCells, on: true }, dt)
+      return { elapsed: s.elapsed + dt, battery: c.battery, flashlightOn: c.on }
+    }),
 }))
 
 // Dev server or ?dev: the browser console can read and drive the game state when testing.

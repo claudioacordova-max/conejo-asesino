@@ -5,7 +5,7 @@ import type { Mode } from '../game/perception'
 // Developer mode state (?dev): panel open or closed, current tab, which 3D drawings show, and the event log.
 // Loaded only when the developer mode is on (App lazy-imports src/dev/).
 
-export type DrawKey = 'cones' | 'noise' | 'points'
+export type DrawKey = 'cones' | 'noise' | 'points' | 'light'
 
 type DevState = {
   open: boolean
@@ -19,7 +19,7 @@ type DevState = {
 export const useDev = create<DevState>()((set) => ({
   open: true,
   tab: 'criaturas',
-  draw: { cones: true, noise: true, points: true },
+  draw: { cones: true, noise: true, points: true, light: false },
   setOpen: (open) => set({ open }),
   setTab: (tab) => set({ tab }),
   toggleDraw: (key) => set((s) => ({ draw: { ...s.draw, [key]: !s.draw[key] } })),

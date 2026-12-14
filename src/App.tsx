@@ -8,6 +8,7 @@ import { isMobileTarget } from './game/target'
 import FpsMeter, { fpsEnabled } from './scene/FpsMeter'
 import GameClock from './scene/GameClock'
 import Player from './scene/Player'
+import CellPickups from './scene/CellPickups'
 import Creature from './scene/Creature'
 import Furniture from './scene/Furniture'
 import KeyPickup from './scene/KeyPickup'
@@ -29,6 +30,7 @@ export default function App() {
         <Player />
         <KeyPickup />
         <KnifePickup />
+        <CellPickups />
         <Suspense fallback={null}>
           <Furniture />
         </Suspense>

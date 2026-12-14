@@ -10,6 +10,7 @@ const DRAW_LABELS: [DrawKey, string][] = [
   ['cones', 'Conos'],
   ['noise', 'Ruido'],
   ['points', 'Puntos'],
+  ['light', 'Luz'],
 ]
 
 export default function DevPanel() {

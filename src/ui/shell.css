@@ -502,7 +502,8 @@ html[data-target^='mobile'] body {
 
 .hud-items {
   display: flex;
-  gap: calc(6 * var(--ui-px));
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
   padding: calc(6 * var(--ui-px));
   border-radius: calc(10 * var(--ui-px));
   background: rgb(20 18 20 / 0.6);
@@ -512,6 +513,79 @@ html[data-target^='mobile'] body {
 .hud-items .icon {
   width: calc(22 * var(--ui-px));
   height: calc(22 * var(--ui-px));
+}
+
+/* Flashlight charge: a small battery gauge (body + terminal nub), warm when charged, red and pulsing when low. */
+.hud-battery {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--ui-px));
+  font-size: calc(13 * var(--ui-px));
+  font-weight: 700;
+  line-height: 1;
+}
+
+.hud-battery-cell {
+  position: relative;
+  width: calc(34 * var(--ui-px));
+  height: calc(14 * var(--ui-px));
+  margin-right: calc(3 * var(--ui-px));
+  padding: calc(2 * var(--ui-px));
+  border: calc(1.5 * var(--ui-px)) solid rgb(215 221 228 / 0.75);
+  border-radius: calc(3 * var(--ui-px));
+  box-sizing: border-box;
+}
+
+.hud-battery-cell::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: calc(-4.5 * var(--ui-px));
+  width: calc(3 * var(--ui-px));
+  height: calc(6 * var(--ui-px));
+  transform: translateY(-50%);
+  border-radius: 0 calc(1.5 * var(--ui-px)) calc(1.5 * var(--ui-px)) 0;
+  background: rgb(215 221 228 / 0.75);
+}
+
+.hud-battery-fill {
+  display: block;
+  height: 100%;
+  border-radius: calc(1.5 * var(--ui-px));
+  background: #ffd27a;
+  transition: width 300ms linear;
+}
+
+.hud-battery.is-low .hud-battery-fill {
+  background: #ff6b5e;
+  animation: battery-low 1.1s ease-in-out infinite;
+}
+
+.hud-battery.is-empty .hud-battery-cell {
+  border-color: rgb(255 107 94 / 0.7);
+}
+
+.hud-battery-spare {
+  color: #ffd27a;
+}
+
+@keyframes battery-low {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* No charge and no spare: the flashlight button looks dead. */
+.hud-light .ui-button.is-dead {
+  color: rgb(242 244 247 / 0.28);
+  border-color: rgb(255 255 255 / 0.14);
+  background: rgb(20 18 20 / 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-battery.is-low .hud-battery-fill {
+    animation: none;
+  }
 }
 
 @keyframes action-in {

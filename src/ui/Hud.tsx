@@ -1,3 +1,4 @@
+import { BATTERY, canLight } from '../game/battery'
 import { MISS_COOLDOWN, startStab } from '../game/combat'
 import { HIDE_SPOTS } from '../game/level'
 import { toggleHide } from '../game/senses'
@@ -60,9 +61,10 @@ export default function Hud() {
 
       {!caught && !paused && <FlashlightButton />}
 
-      {armed && !caught && (
+      {phase === 'inside' && !caught && (
         <div className="hud-corner hud-top-left hud-items" aria-label="Objetos">
-          <KnifeIcon />
+          {armed && <KnifeIcon />}
+          <BatteryMeter />
         </div>
       )}
 
@@ -81,18 +83,49 @@ export default function Hud() {
   )
 }
 
+// The flashlight's charge (an object the guard carries, so it may show; GAME.md «Pilas»): a small battery gauge next
+// to the knife, and the spare batteries as «+N». Re-renders only on 2 % steps of the charge.
+function BatteryMeter() {
+  const level = useGame((s) => Math.ceil(s.battery * 50) / 50)
+  const spare = useGame((s) => s.spareCells)
+  const low = level > 0 && level < BATTERY.low
+  const pct = Math.round(level * 100)
+  return (
+    <span
+      className={`hud-battery${low ? ' is-low' : ''}${level <= 0 ? ' is-empty' : ''}`}
+      role="meter"
+      aria-label="Batería de la linterna"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+    >
+      <span className="hud-battery-cell" aria-hidden="true">
+        <span className="hud-battery-fill" style={{ width: `${pct}%` }} />
+      </span>
+      {spare > 0 && (
+        <span className="hud-battery-spare" aria-label={`${spare} ${spare === 1 ? 'pila' : 'pilas'} de repuesto`}>
+          +{spare}
+        </span>
+      )}
+    </span>
+  )
+}
+
 // Flashlight on/off (L key on desktop): a smaller round button above the action buttons, in the right thumb's reach.
+// With no charge and no spare it looks dead; with a spare, pressing it puts the battery in (game/battery.ts).
 function FlashlightButton() {
   const on = useGame((s) => s.flashlightOn)
+  const dead = useGame((s) => !canLight({ battery: s.battery, spare: s.spareCells }))
   const toggle = useGame((s) => s.toggleFlashlight)
-  const label = on ? 'Apagar la linterna' : 'Encender la linterna'
+  const label = dead ? 'Linterna sin batería' : on ? 'Apagar la linterna' : 'Encender la linterna'
   return (
     <div className="hud-light">
       <button
         type="button"
-        className={`ui-button ui-icon-button${on ? ' is-on' : ''}`}
+        className={`ui-button ui-icon-button${on ? ' is-on' : ''}${dead ? ' is-dead' : ''}`}
         aria-label={isMobileTarget ? label : `${label} (L)`}
         aria-pressed={on}
+        aria-disabled={dead}
         onPointerDown={(e) => {
           e.preventDefault()
           toggle()

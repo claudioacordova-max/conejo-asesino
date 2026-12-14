@@ -1,7 +1,19 @@
 import { useAnimations, useGLTF } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { Group, LoopOnce, type AnimationAction, type Mesh } from 'three'
+import {
+  AdditiveBlending,
+  CircleGeometry,
+  Group,
+  LoopOnce,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  PlaneGeometry,
+  Quaternion,
+  Vector3,
+  type AnimationAction,
+} from 'three'
 import { clipPhase, crossedHalf } from '../audio/cues'
 import { creatureStep } from '../audio/engine'
 import { randomWalkable, stepToward } from '../game/chase'
@@ -20,6 +32,7 @@ import {
 import { CHECK_RADIUS, creatures, playerPosition } from '../game/senses'
 import { isLive, useGame } from '../game/store'
 import { lightenSteel } from './knife'
+import { glowTexture } from './textures'
 
 // Creatures modelled in Blender (art-source/<name>/build_<name>.py). Each waits in its room, then patrols the building
 // along the grid paths (game/chase.ts). What they see and hear, and the alert modes, are in game/perception.ts:
@@ -59,6 +72,73 @@ const CHECKS: Partial<Record<CreatureName, HideKind>> = { oso: 'armario', gato: 
 
 const positions = creatures
 
+// Eyes that glow faintly in the dark (GAME.md, rule «Linterna»), so the player sees them coming with the light off.
+// Unlit emissive patches on the face (no lights), hung from the `head` bone so they follow its tilt. Positions are the
+// painted eyes in the Blender scripts (art-source/<name>/build_<name>.py: eye centres on the head's front face),
+// in model space (glTF: x across, y up, z = front), about 1 cm in front of the crumpled face's most forward point
+// (measured on the GLB vertices around each eye: rabbit 0.093, cat 0.096, bear 0.152).
+// Agent's choice (provisional): a dim ember red, not fogged, so they read across a dark room without shouting.
+type Eye = { x: number; y: number; z: number; w: number; h: number; round: boolean }
+const EYES: Record<CreatureName, Eye[]> = {
+  // Horizontal rectangles 0.1 x 0.05 at x ±0.1, z = 1.64 + 0.62 * 0.53 (face at y -0.08 in Blender).
+  conejo: [-1, 1].map((s) => ({ x: s * 0.1, y: 1.969, z: 0.104, w: 0.08, h: 0.034, round: false })),
+  // Round, slightly uneven eyes (r ~0.065): the glow is the pupil-sized centre.
+  gato: [
+    { x: -0.106, y: 1.93, z: 0.107, w: 0.06, h: 0.058, round: true },
+    { x: 0.11, y: 1.909, z: 0.107, w: 0.054, h: 0.05, round: true },
+  ],
+  // Big sleepy eyes (r 0.094) with a drooping lid: the glow sits in the lower half, under the lid.
+  oso: [-1, 1].map((s) => ({ x: s * 0.158, y: 1.915, z: 0.163, w: 0.11, h: 0.045, round: true })),
+}
+const EYE_COLOR = '#ff5a3a'
+const EYE_OPACITY = 0.75
+const EYE_HALO_OPACITY = 0.16
+const eyeGeo = { round: new CircleGeometry(0.5, 16), flat: new PlaneGeometry(1, 1) }
+let eyeMats: { core: MeshBasicMaterial; halo: MeshBasicMaterial } | null = null
+const eyeMaterials = () =>
+  (eyeMats ??= {
+    core: new MeshBasicMaterial({ color: EYE_COLOR, transparent: true, opacity: EYE_OPACITY, fog: false, depthWrite: false }),
+    halo: new MeshBasicMaterial({
+      map: glowTexture(),
+      color: EYE_COLOR,
+      transparent: true,
+      opacity: EYE_HALO_OPACITY,
+      blending: AdditiveBlending,
+      fog: false,
+      depthWrite: false,
+    }),
+  })
+
+/** Hangs the glowing eyes on the head bone, once per model (the scene must still be in its rest pose). */
+function addGlowingEyes(scene: Object3D, name: CreatureName) {
+  if (scene.userData.eyes) return
+  const head = scene.getObjectByName('head')
+  if (!head) return
+  scene.userData.eyes = true
+  scene.updateMatrixWorld(true)
+  const mats = eyeMaterials()
+  // Facing the model's front (+z): the bone's world rotation undone, the model's applied.
+  const facing = head.getWorldQuaternion(new Quaternion()).invert().multiply(scene.getWorldQuaternion(new Quaternion()))
+  for (const e of EYES[name]) {
+    const at = head.worldToLocal(scene.localToWorld(new Vector3(e.x, e.y, e.z)))
+    const core = new Mesh(e.round ? eyeGeo.round : eyeGeo.flat, mats.core)
+    core.scale.set(e.w, e.h, 1)
+    const halo = new Mesh(eyeGeo.flat, mats.halo)
+    halo.scale.set(e.w * 3, e.h * 3.5, 1)
+    halo.position.z = -0.002
+    const eye = new Group()
+    eye.add(halo, core)
+    eye.position.copy(at)
+    eye.quaternion.copy(facing)
+    eye.renderOrder = 2
+    for (const m of [core, halo]) {
+      m.frustumCulled = false
+      m.renderOrder = 2
+    }
+    head.add(eye)
+  }
+}
+
 const url = (name: CreatureName) => `/models/${name}.glb`
 
 export default function Creature({ name }: { name: CreatureName }) {
@@ -77,7 +157,8 @@ export default function Creature({ name }: { name: CreatureName }) {
       if ((o as Mesh).isMesh) o.frustumCulled = false
     })
     lightenSteel(scene) // the rabbit's knife
-  }, [scene])
+    addGlowingEyes(scene, name)
+  }, [scene, name])
 
   useEffect(() => {
     const attack = actions.attack

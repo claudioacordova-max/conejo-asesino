@@ -58,8 +58,9 @@ export type Placement = {
   dz?: number
   rot?: number // extra yaw (radians) on top of the wall's
   tip?: boolean // knocked over (chairs): lies on its back, no collision
-  key?: boolean // one of the places where the key can appear
-  keyX?: number // m, where on the surface the key lies, along the prop's width (default centre)
+  key?: boolean // one of the places where the key (and the knife) can appear; batteries too
+  item?: boolean // a place only for smaller finds (batteries): drawers, shelves, crates (stage 14)
+  keyX?: number // m, where on the surface the find lies, along the prop's width (default centre)
 }
 
 // Room by room. Cell ranges and doorways (kept clear) are in the comments.
@@ -72,20 +73,22 @@ export const PLACEMENTS: Placement[] = [
   { n: 'estanteria_caida', c: 6, r: 4, wall: 'N' },
   { n: 'estanteria', c: 9, r: 4, wall: 'N' },
   { n: 'estanteria', c: 10, r: 4, wall: 'N' },
-  { n: 'mueble_fichero', c: 11, r: 4, wall: 'E' },
+  { n: 'mueble_fichero', c: 11, r: 4, wall: 'E', item: true },
   { n: 'armario', c: 4, r: 6, wall: 'W' },
   { n: 'estanteria', c: 6, r: 6, wall: 'S' },
   { n: 'estanteria_caida', c: 7, r: 6, wall: 'S' },
-  { n: 'cajas_archivo', c: 8, r: 6, wall: 'S' },
+  { n: 'cajas_archivo', c: 8, r: 6, wall: 'S', item: true },
   { n: 'estanteria', c: 10, r: 6, wall: 'S' },
   { n: 'cajas_archivo', c: 11, r: 6, wall: 'S' },
   { n: 'mesa_auxiliar', c: 8, r: 5, rot: 0.08, key: true },
   { n: 'papeles_suelo', c: 5, r: 5, rot: 0.6 },
   { n: 'papeles_suelo', c: 10, r: 5, rot: -0.4 },
 
-  // A2, empty room where the rabbit waits (cols 4-11, rows 8-10): only boxes, a fallen chair and a dead plant.
+  // A2, empty room where the rabbit waits (cols 4-11, rows 8-10): only boxes, a fallen chair, a dead plant and a
+  // crate of files by the north wall, clear of the door at (9,7).
   { n: 'silla', c: 9, r: 10, rot: 2.2, tip: true },
   { n: 'planta_seca', c: 11, r: 8, wall: 'N', dx: 0.5 },
+  { n: 'cajas_archivo', c: 6, r: 8, wall: 'N', item: true },
 
   // B1, meeting room where the cat waits (cols 16-23, rows 4-6; doors at (20,4) north, (23,5) east, (17,6) south).
   { n: 'mesa_reuniones', c: 19, r: 5, dx: 1, key: true, keyX: -0.6 },
@@ -102,14 +105,14 @@ export const PLACEMENTS: Placement[] = [
   { n: 'escritorio', c: 18, r: 8, wall: 'N', key: true, keyX: -0.5 },
   { n: 'computador', c: 18, r: 8, wall: 'N', dx: 0.35, dz: 0.12 },
   { n: 'silla', c: 18, r: 8, dx: 0.8, dz: 0.5, rot: 0.3 },
-  { n: 'escritorio', c: 21, r: 8, wall: 'N' },
+  { n: 'escritorio', c: 21, r: 8, wall: 'N', item: true, keyX: 0.4 },
   { n: 'computador', c: 21, r: 8, wall: 'N', dx: -0.3, dz: 0.12 },
   { n: 'silla', c: 21, r: 9, dx: 0.4, rot: -1.9, tip: true },
-  { n: 'escritorio', c: 21, r: 10, wall: 'S' },
+  { n: 'escritorio', c: 21, r: 10, wall: 'S', item: true },
   { n: 'silla', c: 21, r: 10, dx: 0.65, dz: -0.55, rot: Math.PI - 0.2 },
   { n: 'archivador', c: 16, r: 8, wall: 'N', dx: -0.6 },
   { n: 'archivador', c: 16, r: 10, wall: 'W' },
-  { n: 'archivador', c: 23, r: 8, wall: 'E', dz: -0.4 },
+  { n: 'archivador', c: 23, r: 8, wall: 'E', dz: -0.4, item: true },
   { n: 'planta_seca', c: 23, r: 10, wall: 'S', dx: 0.5 },
 
   // Storage, now the maintenance room (cols 1-8, rows 15-17; door at (4,15)).
@@ -118,9 +121,9 @@ export const PLACEMENTS: Placement[] = [
   { n: 'tablero_herramientas', c: 6, r: 15, wall: 'N' },
   { n: 'banco_trabajo', c: 7, r: 15, wall: 'N', dx: -0.1, key: true, keyX: 0.45 },
   { n: 'armario', c: 8, r: 17, wall: 'E' },
-  { n: 'carro_limpieza', c: 3, r: 17, wall: 'S' },
+  { n: 'carro_limpieza', c: 3, r: 17, wall: 'S', item: true },
   { n: 'balde_trapeador', c: 2, r: 17, wall: 'S', dx: -0.2 },
-  { n: 'bidones', c: 1, r: 16, wall: 'W' },
+  { n: 'bidones', c: 1, r: 16, wall: 'W', item: true },
   { n: 'escoba', c: 8, r: 16, wall: 'E', dz: -0.4 },
   { n: 'letrero_mojado', c: 5, r: 16, rot: 0.5 },
 
@@ -129,9 +132,9 @@ export const PLACEMENTS: Placement[] = [
   { n: 'computador', c: 21, r: 15, wall: 'N', dx: -0.05, dz: 0.12 },
   { n: 'silla', c: 21, r: 15, dx: 1.05, dz: 0.55, rot: 0.4 },
   { n: 'archivador', c: 19, r: 15, wall: 'N', dx: -0.5 },
-  { n: 'archivador', c: 19, r: 16, wall: 'W' },
+  { n: 'archivador', c: 19, r: 16, wall: 'W', item: true },
   { n: 'armario', c: 26, r: 15, wall: 'E' },
-  { n: 'cajas_archivo', c: 19, r: 17, wall: 'S' },
+  { n: 'cajas_archivo', c: 19, r: 17, wall: 'S', item: true },
   { n: 'papeles_suelo', c: 22, r: 17, rot: 0.3 },
   { n: 'silla', c: 24, r: 17, rot: -0.7, tip: true },
   { n: 'planta_seca', c: 26, r: 17, wall: 'S', dx: 0.5 },

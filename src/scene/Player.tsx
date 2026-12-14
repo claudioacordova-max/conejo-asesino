@@ -5,6 +5,7 @@ import {
   Group,
   LoopOnce,
   Object3D,
+  PointLight,
   Quaternion,
   SpotLight,
   Vector3,
@@ -16,8 +17,10 @@ import { guardStep } from '../audio/engine'
 import { guard, stabbing, updateStab } from '../game/combat'
 import { PITCH_MIN, beam, look, moveInput } from '../game/controls'
 import { Control } from '../game/input'
-import { HIDE_SPOTS, KEY_SPOTS, START, cameraBlocked, collideCircle, hasEntered, isOutside } from '../game/level'
+import { beamFactor } from '../game/battery'
+import { HIDE_SPOTS, ITEM_SPOTS, KEY_SPOTS, START, cameraBlocked, collideCircle, hasEntered, isOutside } from '../game/level'
 import { devEnabled } from '../game/debug'
+import { lightClock, updateGuardLight } from '../game/light'
 import { paceFor, speedFor, type HeldPace, type Pace } from '../game/pace'
 import { guardNoise, updateGuardNoise } from '../game/perception'
 import { nearestHideSpot, playerPosition } from '../game/senses'
@@ -49,7 +52,11 @@ const BEAM_PITCH_MIN = -0.7 // rad, at most about 40° down
 const BEAM_PITCH_MAX = 0.1
 const BEAM_SMOOTH = 10 // 1/s: the beam eases to the camera's view, so it never trembles
 const BEAM_INTENSITY = 14
-const KEY_PICK_RADIUS = 1.3 // m from the key or the knife
+// Faint fill light over the guard: with the flashlight off it drops low, so «you can hardly see» (GAME.md) while
+// nearby walls and doors still read, very dark, in the ambient light. Only the intensity changes (no recompiles).
+const FILL_ON = 2.6
+const FILL_OFF = 0.7
+const KEY_PICK_RADIUS = 1.3 // m from the key, the knife or a battery
 // Hidden view: under a desk the eye is low, looking out from under the top; in a wardrobe it looks out through the
 // door's slats. The look drag turns the view at most this far either side of straight out.
 const HIDDEN_EYE = { escritorio: { y: 0.42, out: -0.08 }, armario: { y: 1.58, out: 0.06 } }
@@ -97,11 +104,27 @@ function aimArm(upper: Object3D, tip: Object3D, yaw: number, pitch: number, weig
   upper.quaternion.copy(qParent.invert().multiply(qTurn.multiply(qBone)))
 }
 
+/** The flashlight is lit (on, with charge) and how strong its beam is now (low battery dims and flickers it). */
+function flashlightBeam(s: { flashlightOn: boolean; battery: number }): number {
+  return s.flashlightOn && s.battery > 0 ? beamFactor(s.battery, lightClock.t) : 0
+}
+
+/**
+ * Once per frame: what the creatures' eyes need about the guard's light (zone light, beam on, where the beam lands;
+ * game/light.ts), and the fill light over the guard, eased between on and off.
+ */
+function shareLight(s: { flashlightOn: boolean; battery: number }, hidden: boolean, fill: PointLight | null, delta: number) {
+  const on = s.flashlightOn && s.battery > 0
+  updateGuardLight(playerPosition, on, flashlightBeam(s), beam.yaw, beam.pitch, hidden)
+  if (fill) fill.intensity += ((on ? FILL_ON : FILL_OFF) - fill.intensity) * Math.min(1, delta * 5)
+}
+
 export default function Player() {
   const body = useRef<Group>(null)
   const cameraDistance = useRef(CAMERA_DISTANCE)
   const snapCamera = useRef(true)
   const wasHidden = useRef<number | null>(null)
+  const fill = useRef<PointLight>(null)
   const run = useGame((s) => s.run)
   const [, getKeys] = useKeyboardControls<Control>()
 
@@ -156,6 +179,7 @@ export default function Player() {
       camera.lookAt(target)
       playerPosition.x = player.position.x
       playerPosition.z = player.position.z
+      shareLight(state, true, fill.current, delta)
       return
     }
 
@@ -214,6 +238,11 @@ export default function Player() {
       const knife = KEY_SPOTS[state.knifeSpot]
       if (!state.hasKnife && Math.hypot(player.position.x - knife.x, player.position.z - knife.z) < KEY_PICK_RADIUS)
         state.pickKnife()
+      for (const i of state.cellSpots) {
+        const cell = ITEM_SPOTS[i]
+        if (!state.cellsTaken.includes(i) && Math.hypot(player.position.x - cell.x, player.position.z - cell.z) < KEY_PICK_RADIUS)
+          state.pickCell(i)
+      }
       const near = state.phase === 'inside' ? nearestHideSpot() : null
       state.setNear(near)
       if (state.hasKey && isOutside(player.position)) state.win()
@@ -223,6 +252,7 @@ export default function Player() {
     motion.facing = player.rotation.y
     if (!isLive(state)) lastPace = 'quieto'
     updateGuardNoise(pace, motion.speed, push) // the one pace: animation, footsteps, hearing (game/perception.ts)
+    shareLight(useGame.getState(), false, fill.current, delta)
 
     // Third-person camera: orbit at (yaw, pitch); pulled in when a wall, the ceiling or a lintel is in the way.
     target.set(player.position.x, CAMERA_TARGET_HEIGHT, player.position.z)
@@ -251,8 +281,8 @@ export default function Player() {
       <Suspense fallback={null}>
         <GuardModel />
       </Suspense>
-      {/* Faint fill light over the guard so the guard and the darkest stretches stay readable. */}
-      <pointLight position={[0, 2.5, -0.2]} color="#d8c8b0" intensity={2.6} distance={9} decay={1.5} />
+      {/* Faint fill light over the guard so the guard and the darkest stretches stay readable (low with the light off). */}
+      <pointLight ref={fill} position={[0, 2.5, -0.2]} color="#d8c8b0" intensity={FILL_ON} distance={9} decay={1.5} />
     </group>
   )
 }
@@ -329,8 +359,9 @@ function GuardModel() {
     const delta = Math.min(rawDelta, 0.1)
     const state = useGame.getState()
     knife.visible = state.hasKnife && motion.showBody
-    // Off: intensity 0 instead of removing the light, which would recompile every lit material.
-    flashlight.light.intensity = state.flashlightOn ? BEAM_INTENSITY : 0
+    // Off: intensity 0 instead of removing the light, which would recompile every lit material. A low battery dims it
+    // and makes it flicker (game/battery.ts).
+    flashlight.light.intensity = BEAM_INTENSITY * flashlightBeam(state)
     const caught = state.outcome === 'caught'
     // A new stab restarts the clip even if the previous one is still the current action.
     if (state.stabAt !== lastStab.current && actions.stab) {
