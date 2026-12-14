@@ -1,6 +1,6 @@
 """Construye el protagonista "guardia de seguridad" desde cero: malla low-poly facetada por
 anillos (loft), textura de atlas procedural (uniforme, cara, "SEGURIDAD" en la espalda),
-esqueleto de 21 huesos con pesos suaves y 4 acciones.
+esqueleto de 22 huesos con pesos suaves y 5 acciones.
 
 Uso (Blender 5.3, modo de fondo):
   blender --background --factory-startup --python-exit-code 1 --python build_guardia.py -- \
@@ -10,7 +10,10 @@ Convenciones: metros, origen entre los pies (suelo z=0), frente hacia -Y (=> +Z 
 Una malla "guardia" con piel sobre la armadura "guardia_rig"; un material M_guardia con T_guardia.
 Hueso hoja `linterna_luz` (hijo de hand.R) en la punta de la linterna; su eje +Y local apunta
 en la dirección del haz.
-Acciones (30 fps, sin root motion): idle, walk, run (cíclicas), caught (una vez, 1 s).
+Hueso hoja `cuchillo_mano` (hijo de hand.L, peso 0) en el centro del mango que agarra el puño izq.;
+su eje +Y local es la dirección de la hoja (en reposo, brazo colgando: hacia delante, -Y del armazón).
+Acciones (30 fps, sin root motion): idle, walk, run (cíclicas), caught (una vez, 1 s),
+stab (una vez, 10 fotogramas = 0,33 s; impacto en el 5).
 """
 import math
 import os
@@ -81,6 +84,9 @@ for _s, _n in ((1, "L"), (-1, "R")):
     BONES[f"shin.{_n}"] = ((_s * LEG_X, 0, KNEE_Z), (_s * LEG_X, 0, ANKLE_Z), f"thigh.{_n}")
     BONES[f"foot.{_n}"] = ((_s * LEG_X, 0, ANKLE_Z), (_s * LEG_X, -0.13, 0.02), f"shin.{_n}")
 BONES["linterna_luz"] = ((-FL_X, FL_Y, FL_TIP_Z), (-FL_X, FL_Y, FL_TIP_Z - 0.1), "hand.R")
+KN = (0.252, -0.006, 0.815)       # centro del mango en el puño izq.; hoja hacia -Y (lado del pulgar)
+BONES["cuchillo_mano"] = (KN, (KN[0], KN[1] - 0.1, KN[2]), "hand.L")
+LEAF_BONES = ("root", "linterna_luz", "cuchillo_mano")  # sin claves de animación
 
 
 def args():
@@ -839,7 +845,7 @@ class Poser:
 
     def key(self, f):
         for pb in self.rig.pose.bones:
-            if pb.name in ("root", "linterna_luz"):
+            if pb.name in LEAF_BONES:
                 continue
             pb.keyframe_insert("rotation_quaternion", frame=f)
             if pb.name == "hips":
@@ -1006,13 +1012,63 @@ def pose_caught(P, f, n):
     P.rot("hand.L", x=D(-15))
 
 
+# Claves de la estocada: valores en grados salvo hy/hz/lfy/rfy (m) y rfp (rad).
+STAB_IDLE = dict(hy=0.0, hz=-0.025, hpz=0, lfy=-0.05, rfy=0.06, rfp=0, sp=4, spz=0, ch=2, chz=4.2,
+                 nk=-2, nkz=7.3, hd=9.4, hdz=13.6, cll=4, ua=-4.7, uay=4, uaz=0, fa=-28, hl=-5,
+                 fu=-14, ff=-56, fy=18.3)  # = idle en su fotograma 0
+STAB_KEYS = [
+    (0, STAB_IDLE),
+    (2, dict(STAB_IDLE, hy=0.025, hz=-0.05, hpz=6, sp=6, spz=5, ch=4, chz=9, nk=0, nkz=-4, hd=4, hdz=-8,
+             cll=8, ua=26, uay=8, uaz=4, fa=-100, hl=20, fy=8)),
+    (5, dict(STAB_IDLE, hy=-0.14, hz=-0.085, hpz=-5, lfy=-0.36, rfy=0.08, rfp=-0.35, sp=8, spz=-3, ch=6,
+             chz=-4, nk=-4, nkz=4, hd=-2, hdz=6, cll=-12, ua=-112, uay=0, uaz=24, fa=-4, hl=82,
+             fu=-12, fy=22)),
+    (7, dict(STAB_IDLE, hy=-0.13, hz=-0.08, hpz=-4, lfy=-0.36, rfy=0.08, rfp=-0.3, sp=8, spz=-2, ch=6,
+             chz=-3, nk=-4, nkz=3, hd=-1, hdz=5, cll=-10, ua=-104, uay=1, uaz=21, fa=-12, hl=76,
+             fu=-12, fy=23)),
+    (10, STAB_IDLE),
+]
+
+
+def pose_stab(P, f, n):
+    """Estocada con el brazo izq.: 0 idle, 2 carga (brazo atrás, torso gira a la dcha.), 5 impacto (brazo
+    extendido, paso adelante con el pie izq., hombro izq. adelantado), 7 aguanta, 10 vuelve a idle."""
+    for (f0, a), (f1, b) in zip(STAB_KEYS[:-1], STAB_KEYS[1:]):
+        if f0 <= f <= f1:
+            t = (f - f0) / (f1 - f0)
+            t = t * t if f0 == 2 else t * t * (3 - 2 * t)   # el golpe acelera hasta el impacto
+            v = {k: a[k] + (b[k] - a[k]) * t for k in a}
+            break
+    P.loc("hips", y=v["hy"], z=v["hz"])
+    hz = HIP_Z + v["hz"]
+    # pie izq.: paso adelante entre 1 y 5, vuelve entre 7 y 10 (sube a mitad de cada paso)
+    lift = 0.0
+    if 1 <= f <= 5:
+        lift = 0.07 * math.sin(math.pi * (f - 1) / 4)
+    elif 7 <= f <= n:
+        lift = 0.05 * math.sin(math.pi * (f - 7) / (n - 7))
+    set_legs(P, v["hy"], hz, {"L": (v["lfy"], ANKLE_Z + lift, 0.0), "R": (v["rfy"], ANKLE_Z, v["rfp"])})
+    P.rot("hips", z=D(v["hpz"]))
+    P.rot("spine", x=D(v["sp"]), z=D(v["spz"]))
+    P.rot("chest", x=D(v["ch"]), z=D(v["chz"]))
+    P.rot("neck", x=D(v["nk"]), z=D(v["nkz"]))
+    P.rot("head", x=D(v["hd"]), z=D(v["hdz"]))
+    flashlight_arm(P, up=v["fu"], fore=v["ff"], hand=-4, yaw=v["fy"])
+    P.rot("clavicle.R", z=D(-3))
+    P.rot("clavicle.L", z=D(v["cll"]))
+    P.rot("upperarm.L", x=D(v["ua"]), y=D(v["uay"]), z=D(v["uaz"]))
+    P.rot("forearm.L", x=D(v["fa"]))
+    P.rot("hand.L", x=D(v["hl"]))
+
+
 def build_actions(rig):
     P = Poser(rig)
     rig.animation_data_create()
     clips = [("idle", 120, lambda f, n: pose_idle(P, f, n)),
              ("walk", 30, lambda f, n: gait(P, f, n, run=False)),     # 1,0 s, zancada 1,4 m -> 1,4 m/s
              ("run", 18, lambda f, n: gait(P, f, n, run=True)),       # 0,6 s, zancada 2,4 m -> 4 m/s
-             ("caught", 30, lambda f, n: pose_caught(P, f, n))]       # 1 s, una vez
+             ("caught", 30, lambda f, n: pose_caught(P, f, n)),       # 1 s, una vez
+             ("stab", 10, lambda f, n: pose_stab(P, f, n))]           # 0,33 s, una vez; impacto en el 5
     acts = []
     for name, n, fn in clips:
         act = bpy.data.actions.new(name)
@@ -1027,7 +1083,7 @@ def build_actions(rig):
                 kp.interpolation = "LINEAR"
         act.use_frame_range = True
         act.frame_start, act.frame_end = 0, n
-        act.use_cyclic = name != "caught"
+        act.use_cyclic = name not in ("caught", "stab")
         acts.append(act)
     for act in acts:
         tr = rig.animation_data.nla_tracks.new()
