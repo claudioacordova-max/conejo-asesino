@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
+import { useSound } from '../audio/engine'
 import { useGame } from '../game/store'
+import { SpeakerIcon } from './icons'
 import { isMobileTarget } from '../game/target'
 
 // Full-screen overlays for each non-playing state. On desktop the first button takes focus for Enter/Space;
@@ -41,10 +43,46 @@ export function PauseScreen() {
       <button type="button" className="ui-button ui-button-primary" autoFocus={autoFocus} onClick={togglePause}>
         Continuar
       </button>
+      <VolumeControl />
       <button type="button" className="ui-button" onClick={toTitle}>
         Salir al título
       </button>
     </Screen>
+  )
+}
+
+/** Volume in steps of 10 %, and mute on the middle button. Kept in the browser (audio/engine.ts). */
+function VolumeControl() {
+  const volume = useSound((s) => s.volume)
+  const muted = useSound((s) => s.muted)
+  const setVolume = useSound((s) => s.setVolume)
+  const toggleMute = useSound((s) => s.toggleMute)
+  const silent = muted || volume === 0
+  return (
+    <div className="volume" role="group" aria-label="Volumen">
+      <button
+        type="button"
+        className="ui-button ui-icon-button"
+        aria-label="Bajar volumen"
+        disabled={!muted && volume <= 0}
+        onClick={() => setVolume(volume - 0.1)}
+      >
+        −
+      </button>
+      <button type="button" className="ui-button volume-value" aria-pressed={muted} onClick={toggleMute}>
+        <SpeakerIcon muted={silent} />
+        <span>{silent ? 'Silencio' : `Sonido ${Math.round(volume * 100)} %`}</span>
+      </button>
+      <button
+        type="button"
+        className="ui-button ui-icon-button"
+        aria-label="Subir volumen"
+        disabled={!muted && volume >= 1}
+        onClick={() => setVolume(volume + 0.1)}
+      >
+        +
+      </button>
+    </div>
   )
 }
 

@@ -1,4 +1,15 @@
 import { useState, type ReactNode } from 'react'
+import {
+  SOUNDS,
+  audioState,
+  contextState,
+  nearGuard,
+  playSound,
+  stepRate,
+  useSound,
+  type SoundId,
+  type SoundLog,
+} from '../audio/engine'
 import type { Point } from '../game/level'
 import { PARAMS, brains, guardNoise, type CreatureName } from '../game/perception'
 import { playerPosition } from '../game/senses'
@@ -162,9 +173,80 @@ function LogTab() {
   )
 }
 
+const fmtSound = (l: SoundLog | null) =>
+  l
+    ? `${l.label} · ${l.origin}${l.dist !== null ? ` · ${l.dist.toFixed(1)} m` : ''}${l.muffled ? ' · tras pared' : ''} · vol ${l.gain.toFixed(3)}`
+    : '—'
+
+const TEST_POS: [string, number, number][] = [
+  ['izq. 4 m', -4, 0],
+  ['der. 4 m', 4, 0],
+  ['delante 12 m', 0, 12],
+]
+
+function SoundTab() {
+  const [who, setWho] = useState<CreatureName>('conejo')
+  const [pos, setPos] = useState(1)
+  const settings = useSound.getState()
+  const test = (id: SoundId) => {
+    const [, side, ahead] = TEST_POS[pos]
+    playSound(id, SOUNDS[id].positional ? { at: nearGuard(side, ahead), creature: who, origin: `prueba, ${who}` } : { origin: 'prueba' })
+  }
+  return (
+    <div className="dev-sound">
+      <dl>
+        <dt>audio</dt>
+        <dd>
+          {contextState()} · {settings.muted ? 'silencio' : `${Math.round(settings.volume * 100)} %`}
+        </dd>
+        <dt>último</dt>
+        <dd>
+          {fmtSound(audioState.last)} {audioState.last && `(${audioState.last.at.toFixed(1)} s)`}
+        </dd>
+        <dt>pasos</dt>
+        <dd>
+          {guardNoise.pace} · {stepRate().toFixed(1)} /s · {guardNoise.speed.toFixed(2)} m/s
+        </dd>
+        <dt>pasos criaturas</dt>
+        <dd>{audioState.creatureSteps}</dd>
+      </dl>
+      <ol className="dev-sound-recent">
+        {audioState.recent.map((l, i) => (
+          <li key={`${l.at}-${i}`}>
+            <time>{l.at.toFixed(1)} s</time> {fmtSound(l)}
+          </li>
+        ))}
+      </ol>
+      <div className="dev-sound-row">
+        {NAMES.map((n) => (
+          <button key={n} type="button" className={`dev-small${who === n ? ' is-active' : ''}`} onClick={() => setWho(n)}>
+            {n}
+          </button>
+        ))}
+      </div>
+      <div className="dev-sound-row">
+        {TEST_POS.map(([label], i) => (
+          <button key={label} type="button" className={`dev-small${pos === i ? ' is-active' : ''}`} onClick={() => setPos(i)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="dev-sound-grid">
+        {(Object.keys(SOUNDS) as SoundId[]).map((id) => (
+          <button key={id} type="button" className="dev-small" onClick={() => test(id)}>
+            {SOUNDS[id].label}
+            {SOUNDS[id].positional ? ' ◉' : ''}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export const DEV_TABS: DevTab[] = [
   { id: 'criaturas', label: 'Criaturas', render: () => <CreaturesTab /> },
   { id: 'guardia', label: 'Guardia', render: () => <GuardTab /> },
+  { id: 'sonido', label: 'Sonido', render: () => <SoundTab /> },
   { id: 'parametros', label: 'Parámetros', render: () => <ParamsTab /> },
   { id: 'registro', label: 'Registro', render: () => <LogTab /> },
 ]

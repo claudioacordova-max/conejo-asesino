@@ -17,6 +17,20 @@ export function PauseIcon() {
   )
 }
 
+/** A speaker with sound waves, or crossed out when muted. */
+export function SpeakerIcon({ muted }: { muted: boolean }) {
+  return (
+    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2 6h2.5L8 3v10L4.5 10H2Z" fill="currentColor" />
+      {muted ? (
+        <path d="M10.5 6l4 4M14.5 6l-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      ) : (
+        <path d="M10.5 5.5c1.2 1.4 1.2 3.6 0 5M12.5 3.5c2.3 2.5 2.3 6.5 0 9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      )}
+    </svg>
+  )
+}
+
 export function DoorIcon() {
   return (
     <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">

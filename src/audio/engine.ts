@@ -1,0 +1,372 @@
+import { create } from 'zustand'
+import { debugLog } from '../game/debug'
+import { HIDE_SPOTS, lineOfSight, type Point } from '../game/level'
+import { guardNoise, modeHooks, type CreatureName, type Pace } from '../game/perception'
+import { playerPosition } from '../game/senses'
+import { useGame } from '../game/store'
+import {
+  CREATURE_STEP_RANGE,
+  MUFFLE,
+  PANNER,
+  STEP_PROFILES,
+  VOICE_PITCH,
+  distanceGain,
+  stepProfile,
+  takeVoice,
+  voiceFor,
+  type VoiceMemory,
+} from './cues'
+import * as S from './sounds'
+
+// Sound engine: one Web Audio context, created and resumed on the first touch or key (mobile browsers require a
+// gesture), suspended while paused or while the tab is hidden. Every sound is synthesised (sounds.ts). Guard sounds
+// play straight to the mix; creature sounds go through a PannerNode at the creature, heard from the camera, and are
+// muffled when a wall stands between the creature and the guard.
+//
+//   bus:  sounds -> sfx -> compressor -> master (volume) -> speakers
+//         ambience ----------------------^
+
+export type SoundId =
+  | 'paso-sigilo'
+  | 'paso-caminar'
+  | 'paso-correr'
+  | 'paso-criatura'
+  | 'sospecha'
+  | 'deteccion'
+  | 'herida'
+  | 'tajo'
+  | 'golpe'
+  | 'escritorio'
+  | 'armario-entra'
+  | 'armario-sale'
+  | 'llave'
+  | 'cuchillo'
+
+type PlayArgs = { pitch: number; running: boolean }
+type SoundDef = {
+  label: string
+  positional: boolean // creature sounds: placed in 3D
+  peak: number // approximate peak gain, for the developer mode readout
+  play: (k: S.Kit, out: AudioNode, t: number, a: PlayArgs) => void
+}
+
+export const SOUNDS: Record<SoundId, SoundDef> = {
+  'paso-sigilo': { label: 'paso sigilo', positional: false, peak: STEP_PROFILES.sigilo.gain, play: (k, o, t) => S.footstep(k, o, t, STEP_PROFILES.sigilo) },
+  'paso-caminar': { label: 'paso caminar', positional: false, peak: STEP_PROFILES.caminar.gain, play: (k, o, t) => S.footstep(k, o, t, STEP_PROFILES.caminar) },
+  'paso-correr': { label: 'paso correr', positional: false, peak: STEP_PROFILES.correr.gain, play: (k, o, t) => S.footstep(k, o, t, STEP_PROFILES.correr) },
+  'paso-criatura': { label: 'paso criatura', positional: true, peak: 0.3, play: (k, o, t, a) => S.creatureStep(k, o, t, a.pitch, a.running) },
+  sospecha: { label: 'sospecha', positional: true, peak: 0.4, play: (k, o, t, a) => S.suspicion(k, o, t, a.pitch) },
+  deteccion: { label: 'detección', positional: true, peak: 0.5, play: (k, o, t, a) => S.detection(k, o, t, a.pitch) },
+  herida: { label: 'acierto y aturdido', positional: true, peak: 0.8, play: (k, o, t, a) => S.hurt(k, o, t, a.pitch) },
+  tajo: { label: 'estocada', positional: false, peak: 0.6, play: (k, o, t) => S.slash(k, o, t) },
+  golpe: { label: 'golpe (atrapado)', positional: false, peak: 1, play: (k, o, t) => S.blow(k, o, t) },
+  escritorio: { label: 'escritorio', positional: false, peak: 0.25, play: (k, o, t) => S.desk(k, o, t) },
+  'armario-entra': { label: 'armario, entrar', positional: false, peak: 0.5, play: (k, o, t) => S.wardrobeIn(k, o, t) },
+  'armario-sale': { label: 'armario, salir', positional: false, peak: 0.35, play: (k, o, t) => S.wardrobeOut(k, o, t) },
+  llave: { label: 'llave', positional: false, peak: 0.2, play: (k, o, t) => S.keys(k, o, t) },
+  cuchillo: { label: 'cuchillo', positional: false, peak: 0.3, play: (k, o, t) => S.knife(k, o, t) },
+}
+
+const AMBIENCE_LEVEL = 0.05 // building hum and fluorescent buzz: well under the sneaking steps' peak
+const STORAGE_KEY = 'conejo-asesino:sonido'
+
+// ---- Settings (volume and mute, kept in the browser) ---------------------------------------------------------------
+
+type SoundSettings = {
+  volume: number // 0..1 in steps of 0.1
+  muted: boolean
+  setVolume: (v: number) => void
+  toggleMute: () => void
+}
+
+function loadSettings(): { volume: number; muted: boolean } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as { volume?: unknown; muted?: unknown } | null
+    if (raw && typeof raw.volume === 'number' && typeof raw.muted === 'boolean')
+      return { volume: Math.min(1, Math.max(0, raw.volume)), muted: raw.muted }
+  } catch {
+    // storage blocked or corrupt: defaults
+  }
+  return { volume: 0.8, muted: false }
+}
+
+export const useSound = create<SoundSettings>()((set) => ({
+  ...loadSettings(),
+  setVolume: (v) => set({ volume: Math.round(Math.min(1, Math.max(0, v)) * 10) / 10, muted: false }),
+  toggleMute: () => set((s) => ({ muted: !s.muted })),
+}))
+
+/** Master gain from the settings: squared so the steps feel even to the ear. */
+const masterGain = (s: { volume: number; muted: boolean }) => (s.muted ? 0 : s.volume * s.volume)
+
+// ---- Developer readout ---------------------------------------------------------------------------------------------
+
+export type SoundLog = { id: SoundId; label: string; origin: string; gain: number; dist: number | null; muffled: boolean; at: number }
+
+export const audioState = {
+  last: null as SoundLog | null, // any sound, steps included
+  recent: [] as SoundLog[], // newest first, without footsteps
+  stepTimes: [] as number[], // ms, the guard's recent footsteps
+  stepPace: 'quieto' as Pace,
+  creatureSteps: 0,
+}
+
+/** The guard's footsteps per second over the last 2 s. */
+export function stepRate(): number {
+  const now = performance.now()
+  return audioState.stepTimes.filter((t) => now - t < 2000).length / 2
+}
+
+export function contextState(): string {
+  return ctx ? ctx.state : 'sin crear (falta tocar la pantalla)'
+}
+
+// ---- Context ---------------------------------------------------------------------------------------------------------
+
+let ctx: AudioContext | null = null
+let kit: S.Kit | null = null
+let sfx: GainNode | null = null
+let master: GainNode | null = null
+let ambience: GainNode | null = null
+const listener = { x: 0, y: 1.5, z: 0, fx: 0, fz: -1 }
+const voiceMemory: VoiceMemory = {}
+
+function createContext() {
+  const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!AC) return
+  const c = new AC({ latencyHint: 'interactive' })
+  ctx = c
+  const buffer = c.createBuffer(1, c.sampleRate * 2, c.sampleRate)
+  const data = buffer.getChannelData(0)
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+  kit = { c, noise: buffer }
+  master = new GainNode(c, { gain: masterGain(useSound.getState()) })
+  master.connect(c.destination)
+  const comp = new DynamicsCompressorNode(c, { threshold: -14, knee: 8, ratio: 4, attack: 0.003, release: 0.2 })
+  comp.connect(master)
+  sfx = new GainNode(c, { gain: 1 })
+  sfx.connect(comp)
+  ambience = startAmbience(kit, master)
+  // iOS: a silent one-sample buffer played inside the gesture fully unlocks output.
+  const silent = new AudioBufferSourceNode(c, { buffer: c.createBuffer(1, 1, c.sampleRate) })
+  silent.connect(c.destination)
+  silent.start()
+  updateAmbience()
+}
+
+/** Faint building tone: mains hum, a fluorescent buzz that wavers, and a low room rumble. Runs while unlocked. */
+function startAmbience(k: S.Kit, dest: AudioNode): GainNode {
+  const c = k.c
+  const amb = new GainNode(c, { gain: 0 })
+  amb.connect(dest)
+  const sources: AudioScheduledSourceNode[] = []
+  for (const [hz, g] of [
+    [50, 0.45],
+    [100, 0.3],
+  ] as const) {
+    const gn = new GainNode(c, { gain: g })
+    gn.connect(amb)
+    const o = new OscillatorNode(c, { type: 'sine', frequency: hz })
+    o.connect(gn)
+    sources.push(o)
+  }
+  const buzzGain = new GainNode(c, { gain: 0.05 })
+  buzzGain.connect(amb)
+  const buzzFilter = new BiquadFilterNode(c, { type: 'bandpass', frequency: 2400, Q: 2 })
+  buzzFilter.connect(buzzGain)
+  const buzz = new OscillatorNode(c, { type: 'sawtooth', frequency: 120 })
+  buzz.connect(buzzFilter)
+  const flicker = new GainNode(c, { gain: 0.03 })
+  flicker.connect(buzzGain.gain)
+  const flickerOsc = new OscillatorNode(c, { type: 'sine', frequency: 0.23 })
+  flickerOsc.connect(flicker)
+  const roomGain = new GainNode(c, { gain: 0.6 })
+  roomGain.connect(amb)
+  const roomFilter = new BiquadFilterNode(c, { type: 'lowpass', frequency: 260 })
+  roomFilter.connect(roomGain)
+  const room = new AudioBufferSourceNode(c, { buffer: k.noise, loop: true })
+  room.connect(roomFilter)
+  sources.push(buzz, flickerOsc, room)
+  for (const n of sources) n.start(c.currentTime)
+  return amb
+}
+
+/** Resumes or suspends the context: suspended while paused or while the tab is hidden. */
+function applyRunState() {
+  if (!ctx) return
+  const want = !document.hidden && useGame.getState().screen !== 'paused'
+  if (want && ctx.state !== 'running') ctx.resume().catch(() => {})
+  else if (!want && ctx.state === 'running') ctx.suspend().catch(() => {})
+}
+
+function updateAmbience() {
+  if (!ctx || !ambience) return
+  const s = useGame.getState()
+  const on = s.phase === 'inside' && s.outcome === null && (s.screen === 'playing' || s.screen === 'paused')
+  ambience.gain.setTargetAtTime(on ? AMBIENCE_LEVEL : 0, ctx.currentTime, on ? 1.2 : 0.3)
+}
+
+function unlock() {
+  if (!ctx) createContext()
+  applyRunState()
+}
+
+/** The camera is the listener: creature sounds pan by where they are on screen. Called every frame. */
+export function setListener(x: number, y: number, z: number, fx: number, fy: number, fz: number) {
+  listener.x = x
+  listener.y = y
+  listener.z = z
+  const len = Math.hypot(fx, fz) || 1
+  listener.fx = fx / len
+  listener.fz = fz / len
+  if (!ctx || ctx.state !== 'running') return
+  const L = ctx.listener
+  if (L.positionX) {
+    L.positionX.value = x
+    L.positionY.value = y
+    L.positionZ.value = z
+    L.forwardX.value = fx
+    L.forwardY.value = fy
+    L.forwardZ.value = fz
+    L.upX.value = 0
+    L.upY.value = 1
+    L.upZ.value = 0
+  } else {
+    L.setPosition(x, y, z)
+    L.setOrientation(fx, fy, fz, 0, 1, 0)
+  }
+}
+
+/** A point `side` metres to the camera's right of the guard and `ahead` metres in front (developer mode tests). */
+export function nearGuard(side: number, ahead: number): Point {
+  return {
+    x: playerPosition.x - listener.fz * side + listener.fx * ahead,
+    z: playerPosition.z + listener.fx * side + listener.fz * ahead,
+  }
+}
+
+// ---- Playing -------------------------------------------------------------------------------------------------------
+
+type PlayOptions = { at?: Point; creature?: CreatureName; running?: boolean; origin?: string }
+
+/** Plays a sound now. Returns false when the context is not running (locked, paused or hidden): nothing is queued. */
+export function playSound(id: SoundId, o: PlayOptions = {}): boolean {
+  const def = SOUNDS[id]
+  const c = ctx
+  if (!c || !kit || !sfx || c.state !== 'running') return false
+  const t = c.currentTime + 0.005
+  let out: AudioNode = sfx
+  let dist: number | null = null
+  let muffled = false
+  let gain = def.peak
+  if (def.positional && o.at) {
+    dist = Math.hypot(o.at.x - listener.x, o.at.z - listener.z)
+    gain *= distanceGain(dist)
+    muffled = !lineOfSight(playerPosition, o.at)
+    if (muffled) {
+      const g = new GainNode(c, { gain: MUFFLE.gain })
+      g.connect(out)
+      const f = new BiquadFilterNode(c, { type: 'lowpass', frequency: MUFFLE.freq })
+      f.connect(g)
+      out = f
+      gain *= MUFFLE.gain
+    }
+    const p = new PannerNode(c, {
+      panningModel: 'equalpower',
+      distanceModel: 'inverse',
+      ...PANNER,
+      positionX: o.at.x,
+      positionY: 1.2,
+      positionZ: o.at.z,
+    })
+    p.connect(out)
+    out = p
+  }
+  def.play(kit, out, t, { pitch: o.creature ? VOICE_PITCH[o.creature] : 1, running: o.running ?? false })
+
+  const log: SoundLog = {
+    id,
+    label: def.label,
+    origin: o.origin ?? (o.creature ?? 'guardia'),
+    gain: gain * masterGain(useSound.getState()),
+    dist,
+    muffled,
+    at: useGame.getState().elapsed,
+  }
+  audioState.last = log
+  if (!id.startsWith('paso')) {
+    audioState.recent.unshift(log)
+    if (audioState.recent.length > 8) audioState.recent.pop()
+    debugLog(log.at, () => `sonido: ${def.label} (${log.origin}${dist !== null ? `, ${dist.toFixed(1)} m` : ''}${muffled ? ', tras pared' : ''})`)
+  }
+  return true
+}
+
+/** One of the guard's footsteps (called on each half cycle of the walk or run clip). */
+export function guardStep() {
+  const pace = guardNoise.pace
+  audioState.stepPace = pace
+  if (!stepProfile(pace)) return
+  if (playSound(`paso-${pace}` as SoundId)) {
+    const now = performance.now()
+    audioState.stepTimes.push(now)
+    while (audioState.stepTimes.length && now - audioState.stepTimes[0] > 3000) audioState.stepTimes.shift()
+  }
+}
+
+/** One of a creature's footsteps, only when it is close to the guard. */
+export function creatureStep(name: CreatureName, at: Point, running: boolean) {
+  if (!ctx) return
+  if (Math.hypot(at.x - playerPosition.x, at.z - playerPosition.z) > CREATURE_STEP_RANGE) return
+  if (playSound('paso-criatura', { at, creature: name, running })) audioState.creatureSteps++
+}
+
+// ---- Wiring --------------------------------------------------------------------------------------------------------
+
+let installed = false
+
+/** Installs the unlock gesture, pause and visibility handling, and the game event sounds. Call once at start-up. */
+export function initAudio() {
+  if (installed || typeof window === 'undefined') return
+  installed = true
+  for (const type of ['pointerdown', 'touchend', 'keydown'] as const)
+    window.addEventListener(type, unlock, { capture: true, passive: true })
+  document.addEventListener('visibilitychange', applyRunState)
+
+  useSound.subscribe((s) => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ volume: s.volume, muted: s.muted }))
+    } catch {
+      // storage blocked: the setting lasts this session only
+    }
+    if (ctx && master) master.gain.setTargetAtTime(masterGain(s), ctx.currentTime, 0.03)
+  })
+
+  // Creature voices: on alert-mode changes, at most once per cooldown (cues.ts).
+  modeHooks.onChange = (name, from, to, b, now) => {
+    const voice = voiceFor(from, to)
+    if (!voice || !takeVoice(voiceMemory, name, voice, now)) return
+    playSound(voice, { at: { x: b.x, z: b.z }, creature: name })
+  }
+
+  // Game events from the store.
+  useGame.subscribe((s, prev) => {
+    if (s.screen !== prev.screen) applyRunState()
+    updateAmbience()
+    if (s.run !== prev.run) for (const k of Object.keys(voiceMemory)) delete voiceMemory[k as CreatureName]
+    if (s.hasKey && !prev.hasKey) playSound('llave')
+    if (s.hasKnife && !prev.hasKnife) playSound('cuchillo')
+    // Not on a new run or on leaving to the title, which also clear the hiding place.
+    if (s.hiddenIn !== prev.hiddenIn && s.run === prev.run && s.screen !== 'title') {
+      const spot = HIDE_SPOTS[s.hiddenIn ?? prev.hiddenIn!]
+      if (spot) {
+        const entering = s.hiddenIn !== null
+        playSound(spot.kind === 'armario' ? (entering ? 'armario-entra' : 'armario-sale') : 'escritorio', {
+          origin: `guardia, ${entering ? 'entra' : 'sale'}`,
+        })
+      }
+    }
+    if (s.stabAt !== prev.stabAt && s.stabAt > -Infinity) playSound('tajo')
+    if (s.outcome === 'caught' && prev.outcome !== 'caught') playSound('golpe', { origin: s.caughtBy ?? 'criatura' })
+  })
+}

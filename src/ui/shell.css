@@ -203,6 +203,25 @@ h2.screen-title {
   font-size: 1.4em;
 }
 
+/* Pause: volume row (minus, mute toggle with the level, plus). */
+.volume {
+  display: flex;
+  gap: var(--space-s);
+}
+
+.volume .ui-icon-button {
+  font-size: 1.2em;
+  line-height: 1;
+}
+
+.volume .volume-value {
+  min-width: 9.5em;
+}
+
+.volume .volume-value[aria-pressed='true'] {
+  color: var(--color-text-muted);
+}
+
 .screen-hint {
   margin: 0;
   color: var(--color-text-muted);

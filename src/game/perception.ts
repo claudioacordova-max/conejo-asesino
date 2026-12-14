@@ -187,12 +187,19 @@ export function resetPerception() {
 const fmt = (p: Point) => `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`
 const copy = (p: Point): Point => ({ x: p.x, z: p.z })
 
+/** Alert-mode changes, for the sound engine (src/audio): the creatures' voices. Nothing listens in node tests. */
+export const modeHooks: {
+  onChange: ((name: CreatureName, from: Mode, to: Mode, b: Brain, now: number) => void) | null
+} = { onChange: null }
+
 export function setMode(name: CreatureName, b: Brain, mode: Mode, now: number, why: string) {
   if (b.mode === mode) return
+  const from = b.mode
   b.mode = mode
   b.goal = null
   b.windupAt = null
   debugLog(now, () => `${name}: ${why}`)
+  modeHooks.onChange?.(name, from, mode, b, now)
 }
 
 /** Starts a search around `centre` for PARAMS.searchTime. */

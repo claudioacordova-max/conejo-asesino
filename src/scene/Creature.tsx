@@ -2,6 +2,8 @@ import { useAnimations, useGLTF } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Group, LoopOnce, type AnimationAction, type Mesh } from 'three'
+import { clipPhase, crossedHalf } from '../audio/cues'
+import { creatureStep } from '../audio/engine'
 import { randomWalkable, stepToward } from '../game/chase'
 import { ATTACK_HIT_TIME, ATTACK_REACH, ATTACK_START, isStunned } from '../game/combat'
 import { HIDE_SPOTS, cellCenter, lineOfSight, type HideKind, type Point } from '../game/level'
@@ -64,6 +66,8 @@ export default function Creature({ name }: { name: CreatureName }) {
   const { scene, animations } = useGLTF(url(name))
   const { actions } = useAnimations(animations, root)
   const current = useRef<AnimationAction | null>(null)
+  const stepClip = useRef<AnimationAction | null>(null)
+  const stepPhase = useRef(0)
   const run = useGame((s) => s.run)
   const cfg = CREATURES[name]
 
@@ -258,6 +262,15 @@ export default function Creature({ name }: { name: CreatureName }) {
     }
     if (brain.mode !== 'hunt' && brain.mode !== 'reveal') play('walk', speed / CLIP_WALK_SPEED)
     else play('run', speed / CLIP_RUN_SPEED)
+
+    // Footsteps close to the guard: one on each half cycle of the walk or run clip (audio/engine.ts limits the range).
+    const gait = current.current
+    if (gait && (gait === actions.walk || gait === actions.run)) {
+      const phase = clipPhase(gait.time, gait.getClip().duration)
+      if (gait === stepClip.current && crossedHalf(stepPhase.current, phase)) creatureStep(name, p, gait === actions.run)
+      stepClip.current = gait
+      stepPhase.current = phase
+    }
   })
 
   return (

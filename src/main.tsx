@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import { initAudio } from './audio/engine'
 import { isMobileTarget, target } from './game/target'
 import './ui/tokens.css'
 import './ui/shell.css'
@@ -16,6 +17,9 @@ if (isMobileTarget) {
   )
   document.addEventListener('gesturestart', (event) => event.preventDefault())
 }
+
+// Sound: the context is created on the first touch or key (mobile browsers require a gesture).
+initAudio()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -1,6 +1,7 @@
 import { KeyboardControls } from '@react-three/drei'
 import { Canvas } from '@react-three/fiber'
 import { Suspense, lazy } from 'react'
+import SoundListener from './audio/SoundListener'
 import { devEnabled } from './game/debug'
 import { keyMap, onControlChange } from './game/input'
 import { isMobileTarget } from './game/target'
@@ -37,6 +38,7 @@ export default function App() {
           <Creature name="oso" />
         </Suspense>
         <GameClock />
+        <SoundListener />
         {fpsEnabled && <FpsMeter />}
         {devEnabled && (
           <Suspense fallback={null}>

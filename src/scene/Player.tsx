@@ -2,6 +2,8 @@ import { useAnimations, useGLTF, useKeyboardControls } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Group, LoopOnce, Object3D, SpotLight, Vector3, type AnimationAction, type Mesh } from 'three'
+import { clipPhase, crossedHalf } from '../audio/cues'
+import { guardStep } from '../audio/engine'
 import { guard, stabbing, updateStab } from '../game/combat'
 import { look, moveInput } from '../game/controls'
 import { Control } from '../game/input'
@@ -231,6 +233,8 @@ function GuardModel() {
     }
   }, [scene, knife])
 
+  const stepClip = useRef<AnimationAction | null>(null)
+  const stepPhase = useRef(0)
   const lastStab = useRef(-Infinity)
   useEffect(() => {
     const stab = actions.stab
@@ -274,6 +278,16 @@ function GuardModel() {
     }
     if (actions.walk) actions.walk.timeScale = Math.max(0.6, motion.speed / CLIP_WALK_SPEED)
     if (actions.run) actions.run.timeScale = Math.max(0.6, motion.speed / CLIP_RUN_SPEED)
+    // Footsteps: one on each half cycle of the walk or run clip, so they follow the real cadence (audio/cues.ts).
+    const gait = current.current
+    if (gait && (gait === actions.walk || gait === actions.run) && motion.speed > 0) {
+      const phase = clipPhase(gait.time, gait.getClip().duration)
+      if (gait !== stepClip.current) {
+        if (!stepClip.current) guardStep() // the first step when setting off
+        stepClip.current = gait
+      } else if (crossedHalf(stepPhase.current, phase)) guardStep()
+      stepPhase.current = phase
+    } else stepClip.current = null
     // Hide only the meshes when the camera is at the head: hiding lights would recompile shaders.
     for (const m of meshes) m.visible = motion.showBody
   })
