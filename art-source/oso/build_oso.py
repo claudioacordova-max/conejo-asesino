@@ -1,6 +1,6 @@
 """Construye el enemigo "oso" desde cero: malla de cartón/papel facetada con parches
 despegados en el torso, textura procedural (papel muy manchado y arrugado + cara pintada),
-esqueleto de 16 huesos (misma familia que el conejo) y 4 acciones con personalidad pesada.
+esqueleto de 16 huesos (misma familia que el conejo) y 5 acciones con personalidad pesada.
 
 Uso (Blender 5.3, modo de fondo):
   blender --background --factory-startup --python-exit-code 1 --python build_oso.py -- \
@@ -8,7 +8,7 @@ Uso (Blender 5.3, modo de fondo):
 
 Convenciones: metros, origen entre los pies (suelo z=0), frente hacia -Y (=> +Z en glTF).
 Una malla "oso" con piel sobre la armadura "oso_rig"; un material M_oso con T_oso.
-Acciones (30 fps, sin root motion): idle, walk, run (cíclicas), attack (una vez, 0,8 s).
+Acciones (30 fps, sin root motion): idle, walk, run, stun (cíclicas), attack (una vez, 0,8 s).
 """
 import math
 import os
@@ -753,6 +753,68 @@ def pose_attack(P, f, n):
     P.rot("shin.R", x=D(v["shR"]))
 
 
+def pose_stun(P, f, n):
+    """Aturdido y herido en el suelo (60 frames = 2,0 s, cíclica): caído de rodillas
+    sentado sobre talones, encogido (< 1,2 m), cabeza gacha y ladeada, brazos
+    apretando el vientre/pecho heridos, respiración pesada y temblor leve."""
+    p = f / n
+    tau = 2 * math.pi
+    breath = math.sin(tau * p)
+    sag = -math.sin(tau * p - 0.35)
+    sway = math.sin(tau * p + 0.55)
+    head_lag = -math.sin(tau * p - 0.75)
+    ear_lag = -math.sin(tau * p - 1.10)
+    # Temblor leve y pesado (armónicos suaves k=5,6 modulados por la exhalación)
+    env = 0.55 + 0.45 * math.sin(tau * p - 0.7)
+    shiver1 = env * math.sin(5 * tau * p + 0.4)
+    shiver2 = env * math.sin(6 * tau * p - 0.5)
+
+    # Caderas bajas sobre talones (z≈0,275 m) y desplazadas atrás para centrar el cuerpo en y≈0
+    P.loc("hips", x=-0.015 + 0.012 * sway, y=0.22 + 0.005 * sag, z=-0.605 + 0.006 * breath)
+    P.rot("hips", x=D(15.0) + D(0.7) * sag, y=D(3.0) + D(1.4) * sway, z=D(-4.0) + D(1.2) * sway)
+
+    # Piernas arrodilladas: rodillas abiertas apoyadas en z≈0, espinillas plegadas a ras del suelo
+    P.rot("thigh.L", x=D(-85.0) - D(0.8) * breath, y=D(-18.0) - D(0.8) * sway, z=D(8.0))
+    P.rot("shin.L", x=D(161.0) + D(0.8) * breath, y=D(6.0))
+    P.rot("thigh.R", x=D(-81.0) - D(0.8) * breath, y=D(16.0) - D(0.8) * sway, z=D(-7.0))
+    P.rot("shin.R", x=D(159.0) + D(0.8) * breath, y=D(-6.0))
+
+    # Torso encogido por la puñalada: respiración pesada y temblor contenido
+    P.rot("spine", x=D(21.0) + D(1.0) * sag + D(0.4) * shiver1,
+          y=D(2.5) + D(1.3) * sway, z=D(-3.0) + D(1.0) * sway)
+    P.rot("chest", x=D(24.0) + D(1.3) * sag + D(0.8) * shiver1,
+          y=D(3.0) + D(1.4) * sway + D(0.5) * shiver2, z=D(-4.0) + D(1.2) * sway)
+
+    # Cuello y cabeza gacha/ladeada (aturdido), manteniendo altura total < 1,18 m en todo el ciclo
+    P.rot("neck", x=D(15.0) + D(1.1) * head_lag + D(0.7) * shiver2,
+          y=D(4.5) + D(1.5) * sway + D(0.6) * shiver1, z=D(-3.5) + D(1.0) * sway)
+    P.rot("head", x=D(14.0) + D(1.8) * head_lag + D(1.3) * shiver1,
+          y=D(13.0) + D(2.2) * math.sin(tau * p + 0.15) + D(1.2) * shiver2,
+          z=D(-7.0) + D(1.8) * sway + D(0.8) * shiver1)
+    P.rot("ear.L", x=D(7.0) + D(2.4) * ear_lag + D(1.6) * shiver2, y=D(1.8) * sway)
+    P.rot("ear.R", x=D(7.0) + D(2.4) * ear_lag + D(1.6) * shiver1, y=D(1.8) * sway)
+
+    # Brazos apretando la herida en el torso: codos ligeramente abiertos para leer la silueta
+    # y antebrazos cerrados sobre vientre (izq.) y pecho/costado (dcha.)
+    arm_squeeze = math.sin(tau * p - 0.45)
+    P.rot("upperarm.L",
+          x=D(-50.0) - D(2.5) * arm_squeeze + D(0.9) * shiver1,
+          y=D(-12.0) + D(2.0) * arm_squeeze + D(0.7) * shiver2,
+          z=D(-24.0) - D(2.0) * arm_squeeze)
+    P.rot("forearm.L",
+          x=D(-76.0) - D(2.5) * arm_squeeze + D(1.1) * shiver2,
+          y=D(18.0),
+          z=D(-46.0) - D(2.5) * arm_squeeze + D(0.8) * shiver1)
+    P.rot("upperarm.R",
+          x=D(-60.0) - D(2.5) * arm_squeeze + D(0.9) * shiver2,
+          y=D(14.0) - D(2.0) * arm_squeeze + D(0.7) * shiver1,
+          z=D(28.0) + D(2.0) * arm_squeeze)
+    P.rot("forearm.R",
+          x=D(-82.0) - D(2.5) * arm_squeeze + D(1.1) * shiver1,
+          y=D(-20.0),
+          z=D(50.0) + D(2.5) * arm_squeeze + D(0.8) * shiver2)
+
+
 def build_actions(rig):
     P = Poser(rig)
     rig.animation_data_create()
@@ -761,6 +823,7 @@ def build_actions(rig):
         ("walk", 36, lambda f, n: pose_walk(P, f, n)),      # 1,2 s -> ~1,4 m/s paso pesado
         ("run", 20, lambda f, n: pose_run(P, f, n)),        # 0,67 s -> ~5 m/s carga torpe
         ("attack", 24, lambda f, n: pose_attack(P, f, n)),  # 0,8 s abrazo / golpe doble
+        ("stun", 60, lambda f, n: pose_stun(P, f, n)),      # 2,0 s aturdido/herido en el suelo
     ]
     acts = []
     for name, n, fn in clips:
