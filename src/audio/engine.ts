@@ -2,7 +2,8 @@ import { create } from 'zustand'
 import { BATTERY } from '../game/battery'
 import { debugLog } from '../game/debug'
 import { HIDE_SPOTS, lineOfSight, type Point } from '../game/level'
-import { guardNoise, modeHooks, type CreatureName, type Pace } from '../game/perception'
+import { packHooks } from '../game/pack'
+import { brains, guardNoise, modeHooks, type CreatureName, type Pace } from '../game/perception'
 import { playerPosition } from '../game/senses'
 import { useGame } from '../game/store'
 import {
@@ -34,6 +35,7 @@ export type SoundId =
   | 'paso-criatura'
   | 'sospecha'
   | 'deteccion'
+  | 'aviso'
   | 'herida'
   | 'tajo'
   | 'golpe'
@@ -63,6 +65,7 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
   'paso-criatura': { label: 'paso criatura', positional: true, peak: 0.3, play: (k, o, t, a) => S.creatureStep(k, o, t, a.pitch, a.running) },
   sospecha: { label: 'sospecha', positional: true, peak: 0.4, play: (k, o, t, a) => S.suspicion(k, o, t, a.pitch) },
   deteccion: { label: 'detección', positional: true, peak: 0.5, play: (k, o, t, a) => S.detection(k, o, t, a.pitch) },
+  aviso: { label: 'aviso a la manada', positional: true, peak: 0.3, play: (k, o, t, a) => S.packCall(k, o, t, a.pitch) },
   herida: { label: 'acierto y aturdido', positional: true, peak: 0.8, play: (k, o, t, a) => S.hurt(k, o, t, a.pitch) },
   tajo: { label: 'estocada', positional: false, peak: 0.6, play: (k, o, t) => S.slash(k, o, t) },
   golpe: { label: 'golpe (atrapado)', positional: false, peak: 1, play: (k, o, t) => S.blow(k, o, t) },
@@ -335,6 +338,14 @@ export function creatureStep(name: CreatureName, at: Point, running: boolean) {
 // ---- Wiring --------------------------------------------------------------------------------------------------------
 
 let installed = false
+const CALL_COOLDOWN = 6 // s between two calls of the same creature
+const lastCall: Partial<Record<CreatureName, number>> = {}
+function takeCall(name: CreatureName, now: number) {
+  const last = lastCall[name]
+  if (last !== undefined && now >= last && now - last < CALL_COOLDOWN) return false
+  lastCall[name] = now
+  return true
+}
 let lowWarnAt = -Infinity // elapsed time of the last low-battery buzz
 
 /** Installs the unlock gesture, pause and visibility handling, and the game event sounds. Call once at start-up. */
@@ -355,17 +366,29 @@ export function initAudio() {
   })
 
   // Creature voices: on alert-mode changes, at most once per cooldown (cues.ts).
+  // Creatures pulled into a hunt by the pack's call stay quiet: only the one that saw the guard shrieks.
   modeHooks.onChange = (name, from, to, b, now) => {
+    if (modeHooks.quiet) return
     const voice = voiceFor(from, to)
     if (!voice || !takeVoice(voiceMemory, name, voice, now)) return
     playSound(voice, { at: { x: b.x, z: b.z }, creature: name })
+  }
+  // The call to the pack: a howl right after the shriek, when there is someone awake to hear it.
+  packHooks.onShout = (name, at, now) => {
+    const others = (Object.keys(brains) as CreatureName[]).some(
+      (n) => n !== name && brains[n] && brains[n].mode !== 'sleep' && brains[n].mode !== 'stun',
+    )
+    if (others && takeCall(name, now)) playSound('aviso', { at, creature: name })
   }
 
   // Game events from the store.
   useGame.subscribe((s, prev) => {
     if (s.screen !== prev.screen) applyRunState()
     updateAmbience()
-    if (s.run !== prev.run) for (const k of Object.keys(voiceMemory)) delete voiceMemory[k as CreatureName]
+    if (s.run !== prev.run) {
+      for (const k of Object.keys(voiceMemory)) delete voiceMemory[k as CreatureName]
+      for (const k of Object.keys(lastCall)) delete lastCall[k as CreatureName]
+    }
     if (s.hasKey && !prev.hasKey) playSound('llave')
     if (s.hasKnife && !prev.hasKnife) playSound('cuchillo')
     // Not when a new run or the title screen switches it back on. Run dry: the bulb dies instead of a click.

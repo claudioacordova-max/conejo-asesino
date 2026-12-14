@@ -6,7 +6,11 @@ import {
   Color,
   DoubleSide,
   Group,
+  BufferGeometry,
+  Float32BufferAttribute,
   InstancedMesh,
+  Line,
+  LineBasicMaterial,
   Mesh,
   MeshBasicMaterial,
   Object3D,
@@ -14,13 +18,15 @@ import {
   PlaneGeometry,
   RingGeometry,
   SphereGeometry,
-  type BufferGeometry,
 } from 'three'
+import { cellCenter } from '../game/level'
 import { LIGHT_RES, LIGHT_W, guardLight, lightAt, lightMap, sampleCenter } from '../game/light'
+import { pack } from '../game/pack'
 import { PARAMS, brains, guardNoise, noises, type CreatureName } from '../game/perception'
 import { playerPosition } from '../game/senses'
 import { useGame } from '../game/store'
-import { MODE_COLOR, useDev } from './devState'
+import { zoneAt, zoneById } from '../game/zones'
+import { MODE_COLOR, ROLE_COLOR, SEARCH_COLOR, useDev } from './devState'
 
 // Developer mode 3D drawings (?dev), each switchable from the panel:
 //   cones   each creature's view cone at its current range, coloured by alert mode
@@ -29,6 +35,9 @@ import { MODE_COLOR, useDev } from './devState'
 //   points  each creature's last known point (diamond in its mode colour, high) and current goal (white, low)
 //   light   the light map (floor tiles, brighter = more lit; the flickering lamps pulse) and where the beam lands
 //           (yellow spheres: the spots the creatures can notice)
+//   pack    the shared sighting (red ring and heading), a line from each creature to its role's target coloured by
+//           role (or to the zone it searches, orange), the exits of the guard's zone (green free, violet blocked, red
+//           the hunter's way in) and the guard's predicted route (cyan tiles)
 // Unlit, fog-free and drawn last so they read in the dark; nothing here exists unless ?dev is on.
 const NAMES: CreatureName[] = ['conejo', 'gato', 'oso']
 const NOISE_SHOW = 1.5 // s a one-off noise ring stays
@@ -94,6 +103,39 @@ export default function DevScene() {
     const tint = new Color()
     let sinceTiles = Infinity
 
+    // Pack: the shared sighting (ring + heading), a line from each creature to its role's target (or the zone it
+    // searches), the exits of the guard's zone (green free, violet blocked, red the hunter's way in) and the predicted
+    // route (small cyan tiles).
+    const sightRing = add(new Mesh(ring, overlay('#ef4444', 0.9)), 12)
+    const lineGeo = () => {
+      const geo = new BufferGeometry()
+      geo.setAttribute('position', new Float32BufferAttribute(new Float32Array(6), 3))
+      return geo
+    }
+    const lineMat = (color: string) =>
+      new LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false, fog: false })
+    const heading = new Line(lineGeo(), lineMat('#ef4444'))
+    heading.renderOrder = 12
+    heading.frustumCulled = false
+    root.add(heading)
+    const roleLines = NAMES.map(() => {
+      const l = new Line(lineGeo(), lineMat('#ffffff'))
+      l.renderOrder = 12
+      l.frustumCulled = false
+      root.add(l)
+      return l
+    })
+    const exitTile = flat(new PlaneGeometry(1.7, 1.7))
+    const exitMarks = Array.from({ length: 8 }, () => add(new Mesh(exitTile, overlay('#4ade80', 0.45)), 11))
+    const routeTile = flat(new PlaneGeometry(0.5, 0.5))
+    const routeMarks = Array.from({ length: 24 }, () => add(new Mesh(routeTile, overlay('#22d3ee', 0.6)), 11))
+    const setLine = (l: Line, ax: number, az: number, bx: number, bz: number, y = 1.4) => {
+      const pos = l.geometry.getAttribute('position') as Float32BufferAttribute
+      pos.setXYZ(0, ax, y, az)
+      pos.setXYZ(1, bx, y * 0.4, bz)
+      pos.needsUpdate = true
+    }
+
     const update = (_: unknown, delta: number) => {
       const draw = useDev.getState().draw
       const inside = useGame.getState().phase === 'inside'
@@ -137,6 +179,45 @@ export default function DevScene() {
         }
         if (b.goal) c.goal.position.set(b.goal.x, 0.35, b.goal.z)
       }
+      // Pack.
+      const s = pack.sighting
+      const showPack = draw.pack && inside
+      sightRing.visible = showPack && !!s
+      heading.visible = showPack && !!s && s.speed > 0.4
+      if (s) {
+        sightRing.position.set(s.x, 0.09, s.z)
+        sightRing.scale.setScalar(0.7)
+        ;(sightRing.material as MeshBasicMaterial).opacity = s.lost ? 0.35 : 0.9
+        setLine(heading, s.x, s.z, s.x + s.dx * 2.5, s.z + s.dz * 2.5, 0.12 / 0.4)
+      }
+      NAMES.forEach((n, i) => {
+        const b = brains[n]
+        const l = roleLines[i]
+        const r = pack.roles[n]
+        const zone = b?.mode === 'search' ? zoneById(b.searchZone) : undefined
+        const target = r ? (r.role === 'cazadora' ? b?.lastKnown : r.goal) : zone?.anchor
+        l.visible = showPack && !!b && !!target
+        if (!b || !target) return
+        ;(l.material as LineBasicMaterial).color.set(r ? ROLE_COLOR[r.role] : SEARCH_COLOR)
+        setLine(l, b.x, b.z, target.x, target.z)
+      })
+      const here = zoneAt(playerPosition)
+      exitMarks.forEach((m, i) => {
+        const e = here?.exits[i]
+        m.visible = showPack && !!e
+        if (!e) return
+        m.position.set(e.post.x, 0.06, e.post.z)
+        const taken = Object.values(pack.roles).some((r) => r?.exit === e.id)
+        ;(m.material as MeshBasicMaterial).color.set(pack.hunterExit === e.id ? '#ef4444' : taken ? '#a78bfa' : '#4ade80')
+      })
+      routeMarks.forEach((m, i) => {
+        const c = pack.route[i]
+        m.visible = showPack && !!s && !s.lost && !!c
+        if (!c) return
+        const p = cellCenter(c.col, c.row)
+        m.position.set(p.x, 0.07, p.z)
+      })
+
       steps.visible = draw.noise && inside && guardNoise.radius > 0
       steps.position.set(playerPosition.x, 0.07, playerPosition.z)
       steps.scale.setScalar(Math.max(0.01, guardNoise.radius))
@@ -155,6 +236,10 @@ export default function DevScene() {
       diamond.dispose()
       tile.dispose()
       dot.dispose()
+      exitTile.dispose()
+      routeTile.dispose()
+      heading.geometry.dispose()
+      for (const l of roleLines) l.geometry.dispose()
       tiles.dispose()
       root.traverse((o) => ((o as Mesh).material as MeshBasicMaterial | undefined)?.dispose?.())
     }

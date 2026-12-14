@@ -216,6 +216,47 @@ export function detection(k: Kit, out: AudioNode, t: number, pitch: number) {
   noise(k, g, t, 0.5)
 }
 
+/**
+ * The call to the pack (stage 15), right after the detection shriek: a long howl that rises and falls twice, hoarse
+ * and hollow (two detuned saws through a sweeping vowel band-pass). It tells the player that all of them know now.
+ */
+export function packCall(k: Kit, out: AudioNode, t: number, pitch: number) {
+  const c = k.c
+  const start = t + 0.5 // after the shriek
+  const dur = 1.25
+  const amp = gainNode(c, out)
+  amp.gain.setValueAtTime(EPS, start)
+  amp.gain.exponentialRampToValueAtTime(0.3, start + 0.15)
+  amp.gain.setValueAtTime(0.3, start + 0.45)
+  amp.gain.exponentialRampToValueAtTime(0.12, start + 0.6)
+  amp.gain.exponentialRampToValueAtTime(0.26, start + 0.75)
+  amp.gain.exponentialRampToValueAtTime(EPS, start + dur)
+  const vowel = filterNode(c, amp, 'bandpass', 700 * pitch, 3)
+  vowel.frequency.setValueAtTime(500 * pitch, start)
+  vowel.frequency.linearRampToValueAtTime(1100 * pitch, start + 0.35)
+  vowel.frequency.linearRampToValueAtTime(600 * pitch, start + 0.6)
+  vowel.frequency.linearRampToValueAtTime(1000 * pitch, start + 0.85)
+  vowel.frequency.linearRampToValueAtTime(450 * pitch, start + dur)
+  const shaper = new WaveShaperNode(c, { curve: distortion(2), oversample: 'none' })
+  shaper.connect(vowel)
+  const f0 = 190 * pitch * vary(0.06)
+  const vib = lfo(c, 6 * vary(0.2), f0 * 0.03, start, dur)
+  for (const ratio of [1, 1.007]) {
+    const o = osc(c, shaper, 'sawtooth', f0 * ratio, start, dur)
+    o.frequency.setValueAtTime(f0 * ratio * 0.8, start)
+    o.frequency.exponentialRampToValueAtTime(f0 * ratio * 1.25, start + 0.35)
+    o.frequency.exponentialRampToValueAtTime(f0 * ratio * 0.95, start + 0.6)
+    o.frequency.exponentialRampToValueAtTime(f0 * ratio * 1.15, start + 0.85)
+    o.frequency.exponentialRampToValueAtTime(f0 * ratio * 0.7, start + dur)
+    vib.connect(o.frequency)
+  }
+  // Breath under it.
+  const f = filterNode(c, out, 'bandpass', 1800 * Math.sqrt(pitch), 0.9)
+  const g = gainNode(c, f)
+  ad(g.gain, start, 0.08, 0.12, dur * 0.8)
+  noise(k, g, start, dur)
+}
+
 /** Stabbed: a wet-ish blow, cardboard crumpling and a falling groan. */
 export function hurt(k: Kit, out: AudioNode, t: number, pitch: number) {
   const c = k.c

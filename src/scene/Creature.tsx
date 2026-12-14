@@ -18,10 +18,13 @@ import { clipPhase, crossedHalf } from '../audio/cues'
 import { creatureStep } from '../audio/engine'
 import { randomWalkable, stepToward } from '../game/chase'
 import { ATTACK_HIT_TIME, ATTACK_REACH, ATTACK_START, isStunned } from '../game/combat'
-import { HIDE_SPOTS, cellCenter, lineOfSight, type HideKind, type Point } from '../game/level'
+import { debugLog } from '../game/debug'
+import { ENTRANCE, HIDE_SPOTS, KEY_SPOTS, cellCenter, lineOfSight, type HideKind, type Point } from '../game/level'
+import { pack, packTick, patrolGoal, searchGoal } from '../game/pack'
 import {
   PARAMS,
   brains,
+  guardNoise,
   newBrain,
   noises,
   perceive,
@@ -69,6 +72,25 @@ const REVEAL_REACH = 1.0 // m from the hiding place's entry: the guard is pulled
 
 /** Which hiding place each creature checks on its own (the rabbit checks none). */
 const CHECKS: Partial<Record<CreatureName, HideKind>> = { oso: 'armario', gato: 'escritorio' }
+
+/** The hiding place of a kind nearest to a point. */
+function nearestSpot(kind: HideKind, p: Point): number {
+  let best = -1
+  let bestD = Infinity
+  HIDE_SPOTS.forEach((s, i) => {
+    const d = Math.hypot(s.entry.x - p.x, s.entry.z - p.z)
+    if (s.kind === kind && d < bestD) {
+      bestD = d
+      best = i
+    }
+  })
+  return best
+}
+
+/** Where the guard is probably heading, for the pack's cutter: the key, or the main door once they hold it. */
+const DOOR_INSIDE: Point = { x: (ENTRANCE.minX + ENTRANCE.maxX) / 2, z: ENTRANCE.innerZ + 1 }
+const speeds = () => ({ conejo: CREATURES.conejo.speed, gato: CREATURES.gato.speed, oso: CREATURES.oso.speed })
+const STAND = 0.35 // m: a creature this close to its post stands and watches
 
 const positions = creatures
 
@@ -195,6 +217,20 @@ export default function Creature({ name }: { name: CreatureName }) {
     current.current = attack
   }
 
+  // Waiting at a pack post (cut cell, exit, door watch): stand, idle, and turn to watch `look`.
+  const stand = (look: Point | null, delta: number) => {
+    const g = root.current!
+    const p = g.position
+    brains[name]!.speed = 0
+    positions[name] = { x: p.x, z: p.z, awake: true }
+    if (look && Math.hypot(look.x - p.x, look.z - p.z) > 0.1) {
+      const facing = Math.atan2(look.x - p.x, look.z - p.z)
+      const diff = Math.atan2(Math.sin(facing - g.rotation.y), Math.cos(facing - g.rotation.y))
+      g.rotation.y += diff * Math.min(1, TURN_RATE * 0.5 * delta)
+    }
+    play('idle')
+  }
+
   useFrame((_, rawDelta) => {
     const g = root.current
     if (!g) return
@@ -238,20 +274,34 @@ export default function Creature({ name }: { name: CreatureName }) {
     const hiddenIn = state.hiddenIn
     const spot = hiddenIn === null ? null : HIDE_SPOTS[hiddenIn]
     perceive(name, brain, { pos: p, facing: g.rotation.y, player: playerPosition, hidden: spot !== null, now, dt: delta })
+    // The pack: shared sighting, roles and distributed search (game/pack.ts); runs once per frame for all three.
+    packTick({
+      now,
+      player: playerPosition,
+      hideEntry: spot ? spot.entry : null,
+      hasKey: state.hasKey,
+      objective: state.hasKey ? DOOR_INSIDE : (KEY_SPOTS[state.keySpot] ?? null),
+      guardSpeed: guardNoise.speed,
+      speeds: speeds(),
+    })
 
-    // Hiding places: one that saw the guard get in, or finds them in its kind of hiding place, pulls them out.
+    // Hiding places: one that saw the guard get in pulls them out. The bear and the cat check their kind of hiding
+    // place when they pass close, but only one per hide (the nearest they pass), so a hide is never a dead end.
+    const kind = CHECKS[name]
     if (spot) {
       if (brain.mode !== 'reveal' && state.seenBy.includes(name)) {
         brain.lastKnown = { ...spot.entry }
         setMode(name, brain, 'reveal', now, 'te vio esconderte, va a sacarte')
-      } else if (
-        brain.mode !== 'reveal' &&
-        CHECKS[name] === spot.kind &&
-        Math.hypot(spot.entry.x - p.x, spot.entry.z - p.z) < CHECK_RADIUS &&
-        lineOfSight(p, spot.entry)
-      ) {
-        brain.lastKnown = { ...spot.entry }
-        setMode(name, brain, 'reveal', now, `revisa el ${spot.kind} y te encuentra`)
+      } else if (brain.mode !== 'reveal' && kind && !pack.checked[name]) {
+        const near = nearestSpot(kind, p)
+        const entry = HIDE_SPOTS[near]?.entry
+        if (entry && Math.hypot(entry.x - p.x, entry.z - p.z) < CHECK_RADIUS && lineOfSight(p, entry)) {
+          pack.checked[name] = true
+          if (HIDE_SPOTS[near] === spot) {
+            brain.lastKnown = { ...spot.entry }
+            setMode(name, brain, 'reveal', now, `revisa el ${spot.kind} y te encuentra`)
+          } else debugLog(now, () => `${name}: revisa un ${kind} cercano, vacío (no revisa más en esta escondida)`)
+        }
       }
     } else if (brain.mode === 'reveal') {
       startSearch(name, brain, brain.lastKnown ?? p, now, 'saliste antes de que llegara, busca')
@@ -283,7 +333,15 @@ export default function Creature({ name }: { name: CreatureName }) {
         swing()
         return
       }
-      goal = brain.lastKnown ?? playerPosition
+      // Pack roles: cutters, blockers and the door watch go to their posts and wait there watching; the hunter goes to
+      // the last point as before.
+      if (brain.roleGoal && !brain.sees) {
+        if (Math.hypot(brain.roleGoal.x - p.x, brain.roleGoal.z - p.z) < STAND) {
+          stand(brain.lookAt, delta)
+          return
+        }
+        goal = brain.roleGoal
+      } else goal = brain.lastKnown ?? playerPosition
     } else if (brain.mode === 'reveal' && spot) {
       speed = cfg.speed
       if (Math.hypot(spot.entry.x - p.x, spot.entry.z - p.z) < REVEAL_REACH) {
@@ -296,9 +354,17 @@ export default function Creature({ name }: { name: CreatureName }) {
       goal = brain.lastKnown
     } else {
       if (brain.mode !== 'search') setMode(name, brain, 'patrol', now, 'patrulla')
+      // With the key the bear patrols to its door watch and stands there.
+      if (brain.mode === 'patrol' && brain.lookAt && brain.goal && Math.hypot(brain.goal.x - p.x, brain.goal.z - p.z) < STAND) {
+        stand(brain.lookAt, delta)
+        if (!state.hasKey) brain.goal = null
+        return
+      }
       if (!brain.goal || Math.hypot(brain.goal.x - p.x, brain.goal.z - p.z) < REACHED)
         brain.goal =
-          brain.mode === 'search' ? randomWalkable(brain.lastKnown ?? p, PARAMS.searchRadius) : randomWalkable()
+          brain.mode === 'search'
+            ? (searchGoal(brain) ?? randomWalkable(brain.lastKnown ?? p, PARAMS.searchRadius))
+            : patrolGoal(name, p, state.hasKey, now)
       goal = brain.goal
     }
     brain.goal = goal

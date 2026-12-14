@@ -6,6 +6,7 @@ import { devEnabled } from './debug'
 import { drawItems } from './items'
 import { ITEM_SPOTS, KEY_SPOTS } from './level'
 import { resetLight } from './light'
+import { resetPack } from './pack'
 import { resetPerception } from './perception'
 
 // Screen state machine: title -> playing <-> paused -> gameover -> playing | title.
@@ -108,6 +109,7 @@ export const useGame = create<GameState>()((set, get) => ({
     resetControls()
     resetCombat()
     resetPerception()
+    resetPack()
     resetLight()
     set((s) => ({ screen: 'playing', ...freshRun, ...drawSpots(), run: s.run + 1 }))
   },

@@ -161,9 +161,24 @@ export type Brain = {
   viewRange: number // m, this frame
   beam: number // 0..1: how long it has watched a spot lit by the guard's beam (1 = LIGHT.beamNotice s)
   beamSees: boolean // sees a lit spot this frame
+  // Pack coordination (stage 15, pack.ts): the role while the pack shares a sighting, where it sends the creature and
+  // where it looks while it waits there; the zone it checks in a distributed search.
+  role: Role | null
+  roleGoal: Point | null // null for the hunter: it goes to lastKnown as before
+  lookAt: Point | null
+  searchZone: string | null
   x: number
   z: number
 }
+
+/**
+ * Pack roles (GAME.md, rule «Coordinación»):
+ *   cazadora     the one that sees the guard (or is closest to the last sighting): hunts as before
+ *   cortadora    runs ahead to a crossing or doorway on the guard's likely way
+ *   bloqueadora  guards another exit of the guard's room, then walks in after a while
+ *   vigia        the bear, once the guard holds the key: watches the main door from the reception
+ */
+export type Role = 'cazadora' | 'cortadora' | 'bloqueadora' | 'vigia'
 
 export const brains: Partial<Record<CreatureName, Brain>> = {}
 
@@ -184,6 +199,10 @@ export function newBrain(at: Point, facing: number): Brain {
     viewRange: PARAMS.viewRange,
     beam: 0,
     beamSees: false,
+    role: null,
+    roleGoal: null,
+    lookAt: null,
+    searchZone: null,
     x: at.x,
     z: at.z,
   }
@@ -205,7 +224,8 @@ const copy = (p: Point): Point => ({ x: p.x, z: p.z })
 /** Alert-mode changes, for the sound engine (src/audio): the creatures' voices. Nothing listens in node tests. */
 export const modeHooks: {
   onChange: ((name: CreatureName, from: Mode, to: Mode, b: Brain, now: number) => void) | null
-} = { onChange: null }
+  quiet: boolean // set by the pack while it pulls creatures into a hunt: only the one that saw the guard shrieks
+} = { onChange: null, quiet: false }
 
 export function setMode(name: CreatureName, b: Brain, mode: Mode, now: number, why: string) {
   if (b.mode === mode) return
@@ -285,6 +305,8 @@ export function perceive(name: CreatureName, b: Brain, s: Senses) {
     // While it sees the guard it follows them; when it loses them it runs on to the last place and searches there.
     if (b.sees) b.lastKnown = copy(player)
     else if (sound) b.lastKnown = copy(sound) // it tracks a fleeing guard by ear
+    // Cutters, blockers and the door watch go to their own posts; the pack ends their hunt (pack.ts).
+    else if (b.role && b.role !== 'cazadora') return
     else if (b.lastKnown && Math.hypot(b.lastKnown.x - pos.x, b.lastKnown.z - pos.z) < PARAMS.reached)
       startSearch(name, b, b.lastKnown, now, 'perdió el rastro, busca')
     return

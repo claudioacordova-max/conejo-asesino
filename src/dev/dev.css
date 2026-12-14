@@ -120,7 +120,8 @@
   font-weight: 700;
 }
 
-.dev-card + .dev-card {
+.dev-card + .dev-card,
+.dev-pack > dl + .dev-card {
   margin-top: calc(8 * var(--ui-px));
   padding-top: calc(6 * var(--ui-px));
   border-top: 1px solid rgb(255 255 255 / 0.1);

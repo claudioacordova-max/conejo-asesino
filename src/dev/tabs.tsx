@@ -15,11 +15,13 @@ import { beam } from '../game/controls'
 import { ITEM_SPOTS, type Point } from '../game/level'
 import { LIGHT, guardLight, lightClock, rangeForLight } from '../game/light'
 import { PACE } from '../game/pace'
+import { PACK, pack } from '../game/pack'
 import { PARAMS, beamBetrayal, brains, guardNoise, type CreatureName } from '../game/perception'
 import { playerPosition } from '../game/senses'
 import { useGame } from '../game/store'
+import { zoneAt, zoneById } from '../game/zones'
 import { CREATURES } from '../scene/Creature'
-import { MODE_COLOR, MODE_LABEL, clearLog, eventLog } from './devState'
+import { MODE_COLOR, MODE_LABEL, ROLE_COLOR, ROLE_LABEL, clearLog, eventLog } from './devState'
 
 // Developer mode tabs. Each one reads the live game state when the panel redraws (a few times per second).
 // Later stages add their own tabs here (sound, light, coordination): push a DevTab onto DEV_TABS.
@@ -244,6 +246,129 @@ function LightTab() {
   )
 }
 
+const PACK_LABELS: [keyof typeof PACK, string][] = [
+  ['forget', 'avistamiento caduca a los (s)'],
+  ['assignEvery', 'reparto de roles cada (s)'],
+  ['blockWait', 'bloqueadora espera (s)'],
+  ['routeCells', 'ruta prevista (celdas)'],
+  ['cutMargin', 'cortadora gana por (s)'],
+  ['doorPenalty', 'castigo misma puerta (celdas)'],
+  ['commitDist', 'te ve tan cerca y sigue cazando (m)'],
+  ['singleExitGap', 'sala de una salida: nadie corta a menos de (celdas)'],
+  ['leaveCells', 'escondido: se alejan más allá de (celdas)'],
+  ['guardSpeed', 'velocidad mínima supuesta del guardia (m/s)'],
+]
+
+function PackTab() {
+  const s = pack.sighting
+  const t = now()
+  const s0 = useGame.getState()
+  const here = zoneAt(playerPosition)
+  const sz = s ? zoneAt(s) : undefined
+  const roleOf = (n: CreatureName) => pack.roles[n]
+  return (
+    <div className="dev-pack">
+      <dl>
+        <dt>avistamiento</dt>
+        <dd className={s && !s.lost ? 'dev-yes' : ''}>
+          {s
+            ? `${pt(s)} · hace ${(t - s.seenAt).toFixed(1)} s (caduca a los ${PACK.forget} s) · lo vio ${s.by}${s.lost ? ' · perdido, búsqueda repartida' : ''}`
+            : 'ninguno'}
+        </dd>
+        {s && (
+          <>
+            <dt>rumbo</dt>
+            <dd>
+              {s.speed > 0.4 ? `${deg(Math.atan2(s.dx, -s.dz))}° (0 = norte) · ${s.speed.toFixed(1)} m/s` : 'quieto'} · ruta {pack.routeKind}{' '}
+              ({pack.route.length} celdas)
+            </dd>
+            <dt>zona del avistamiento</dt>
+            <dd>{sz?.label ?? '—'}</dd>
+          </>
+        )}
+        <dt>tu zona</dt>
+        <dd>{here?.label ?? '—'}</dd>
+        <dt>salidas</dt>
+        <dd>
+          {here
+            ? here.exits
+                .map((e) => {
+                  const by = (Object.keys(pack.roles) as CreatureName[]).find((n) => pack.roles[n]?.exit === e.id)
+                  const tag =
+                    pack.hunterExit === e.id ? ' (entra la cazadora)' : by ? ` (bloqueada: ${by}, ${ROLE_LABEL[pack.roles[by]!.role]})` : ''
+                  return `${e.label}${tag}`
+                })
+                .join(' · ')
+            : '—'}
+        </dd>
+        {here && sz === here && s && !s.lost && (
+          <>
+            <dt>equidad</dt>
+            <dd className={pack.closedExits.length >= here.exits.length && here.exits.length > 1 ? 'dev-warn' : ''}>
+              {pack.closedExits.length} de {here.exits.length} salidas tomadas
+              {here.exits.length <= 1 ? ' (una sola salida: no se bloquea)' : ''}
+            </dd>
+          </>
+        )}
+        <dt>escondido</dt>
+        <dd>
+          {pack.hide
+            ? `sí, en ${zoneById(pack.hide.zone)?.label ?? '—'} hace ${(t - pack.hide.at).toFixed(1)} s · se alejaron: ${
+                Object.entries(pack.hide.left)
+                  .map(([n, z]) => `${n} → ${zoneById(z)?.label}`)
+                  .join(', ') || 'nadie todavía'
+              } · revisaron: ${(Object.keys(pack.checked) as CreatureName[]).filter((n) => pack.checked[n]).join(', ') || 'nadie'}`
+            : 'no'}
+        </dd>
+        <dt>con la llave</dt>
+        <dd>{s0.hasKey ? 'sí: el oso vigila la puerta principal' : 'no'}</dd>
+      </dl>
+      {NAMES.map((n) => {
+        const b = brains[n]
+        if (!b) return null
+        const r = roleOf(n)
+        const search = pack.search[n]
+        return (
+          <section key={n} className="dev-card">
+            <header>
+              <strong>{n}</strong>
+              <span className="dev-mode" style={{ color: r ? ROLE_COLOR[r.role] : MODE_COLOR[b.mode] }}>
+                {r ? ROLE_LABEL[r.role] : MODE_LABEL[b.mode]}
+              </span>
+            </header>
+            <dl>
+              <dt>objetivo</dt>
+              <dd>
+                {r
+                  ? `${r.target} · ${pt(r.role === 'cazadora' ? b.lastKnown : r.goal)}`
+                  : b.mode === 'search' && b.searchZone
+                    ? `revisa ${zoneById(b.searchZone)?.label} hasta ${Math.max(0, b.searchUntil - t).toFixed(0)} s`
+                    : pt(b.goal)}
+              </dd>
+              {r?.role === 'bloqueadora' && (
+                <>
+                  <dt>espera</dt>
+                  <dd>
+                    {r.entered
+                      ? 'ya entró'
+                      : r.arrivedAt !== null
+                        ? `${(t - r.arrivedAt).toFixed(1)} de ${PACK.blockWait} s`
+                        : 'llegando'}
+                  </dd>
+                </>
+              )}
+              <dt>búsqueda repartida</dt>
+              <dd>{search ? `${zoneById(search)?.label}${b.mode === 'search' ? '' : ' (terminada)'}` : '—'}</dd>
+              <dt>zona</dt>
+              <dd>{zoneAt(b)?.label ?? '—'}</dd>
+            </dl>
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
 const PACE_LABELS: [keyof typeof PACE, string][] = [
   ['sneakSpeed', 'guardia sigilo (m/s)'],
   ['walkSpeed', 'guardia caminar (m/s)'],
@@ -288,6 +413,9 @@ function ParamsTab() {
       ))}
       {BATTERY_LABELS.map(([k, label]) => (
         <NumberField key={k} label={label} get={() => BATTERY[k]} set={(v) => (BATTERY[k] = v)} />
+      ))}
+      {PACK_LABELS.map(([k, label]) => (
+        <NumberField key={k} label={label} get={() => PACK[k]} set={(v) => (PACK[k] = v)} />
       ))}
       {NAMES.map((n) => (
         <NumberField
@@ -397,6 +525,7 @@ export const DEV_TABS: DevTab[] = [
   { id: 'guardia', label: 'Guardia', render: () => <GuardTab /> },
   { id: 'sonido', label: 'Sonido', render: () => <SoundTab /> },
   { id: 'luz', label: 'Luz', render: () => <LightTab /> },
+  { id: 'manada', label: 'Manada', render: () => <PackTab /> },
   { id: 'parametros', label: 'Parámetros', render: () => <ParamsTab /> },
   { id: 'registro', label: 'Registro', render: () => <LogTab /> },
 ]
