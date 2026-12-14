@@ -2,6 +2,11 @@
 // Mutable module state read every frame by the scene: no React rerenders.
 export const moveInput = { x: 0, y: 0 } // joystick, -1..1; y > 0 = forward
 export const look = { yaw: 0, pitch: 0.24 } // camera orbit around the player (radians)
+/**
+ * Where the flashlight beam points (world radians; yaw around Y with 0 = +z, pitch > 0 up), smoothed, and its yaw
+ * relative to the body. scene/Player.tsx writes it every frame; the developer mode shows it.
+ */
+export const beam = { yaw: 0, pitch: 0, rel: 0, atLimit: false }
 
 export const LOOK_SPEED = 0.006 // radians per design pixel dragged
 export const PITCH_MIN = 0.08

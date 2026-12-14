@@ -59,6 +59,21 @@ export function ExitIcon() {
   )
 }
 
+/** A flashlight seen from the side, head to the right: with a beam when on, crossed out when off. */
+export function FlashlightIcon({ on }: { on: boolean }) {
+  return (
+    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M1 6.6h5.2l2.3-1.6v6L6.2 9.4H1Z" fill="currentColor" />
+      <rect x="2.6" y="7.4" width="1.8" height="1.2" rx="0.3" fill="rgb(0 0 0 / 0.45)" />
+      {on ? (
+        <path d="M10 6.2 15 3.8M10 8h5.3M10 9.8l5 2.4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+      ) : (
+        <path d="M2 2.5 14 13.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      )}
+    </svg>
+  )
+}
+
 /** The knife: blade with a curved edge, crossguard and handle, pointing up-right. */
 export function KnifeIcon() {
   return (

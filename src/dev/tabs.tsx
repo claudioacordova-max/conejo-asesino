@@ -10,7 +10,9 @@ import {
   type SoundId,
   type SoundLog,
 } from '../audio/engine'
+import { beam } from '../game/controls'
 import type { Point } from '../game/level'
+import { PACE } from '../game/pace'
 import { PARAMS, brains, guardNoise, type CreatureName } from '../game/perception'
 import { playerPosition } from '../game/senses'
 import { useGame } from '../game/store'
@@ -24,6 +26,7 @@ export type DevTab = { id: string; label: string; render: () => ReactNode }
 const NAMES: CreatureName[] = ['conejo', 'gato', 'oso']
 const pt = (p: Point | null | undefined) => (p ? `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})` : '—')
 const now = () => useGame.getState().elapsed
+const deg = (r: number) => Math.round((Math.atan2(Math.sin(r), Math.cos(r)) * 180) / Math.PI)
 
 function CreaturesTab() {
   return (
@@ -78,10 +81,27 @@ function GuardTab() {
     <dl>
       <dt>ritmo</dt>
       <dd>{guardNoise.pace}</dd>
-      <dt>radio de ruido</dt>
-      <dd>{guardNoise.radius} m</dd>
+      <dt>empuje</dt>
+      <dd>
+        <span className="dev-meter dev-push" title="empuje del joystick">
+          <span style={{ width: `${guardNoise.push * 100}%` }} />
+          {[PACE.pushMin, PACE.pushWalk, PACE.pushRun].map((t) => (
+            <i key={t} style={{ left: `${t * 100}%` }} />
+          ))}
+        </span>
+        {guardNoise.push.toFixed(2)}
+      </dd>
       <dt>velocidad</dt>
       <dd>{guardNoise.speed.toFixed(2)} m/s</dd>
+      <dt>radio de ruido</dt>
+      <dd>{guardNoise.radius} m</dd>
+      <dt>linterna</dt>
+      <dd className={s.flashlightOn ? 'dev-yes' : ''}>{s.flashlightOn ? 'encendida' : 'apagada'}</dd>
+      <dt>haz</dt>
+      <dd>
+        yaw {deg(beam.yaw)}° (cuerpo {beam.rel >= 0 ? '+' : ''}
+        {deg(beam.rel)}°{beam.atLimit ? ', en el tope' : ''}) · pitch {deg(beam.pitch)}°
+      </dd>
       <dt>escondido</dt>
       <dd>{s.hiddenIn === null ? 'no' : `sí (${s.hiddenIn})`}</dd>
       <dt>posición</dt>
@@ -100,8 +120,6 @@ const PARAM_LABELS: [keyof typeof PARAMS, string][] = [
   ['nearDist', '«de cerca» hasta (m)'],
   ['drainTime', 'vaciado del medidor (s)'],
   ['suspectAt', 'sospecha desde (0–1)'],
-  ['stealthMax', 'sigilo hasta (m/s)'],
-  ['walkMax', 'caminar hasta (m/s)'],
   ['noiseStealth', 'ruido sigilo (m)'],
   ['noiseWalk', 'ruido caminar (m)'],
   ['noiseRun', 'ruido correr (m)'],
@@ -111,7 +129,16 @@ const PARAM_LABELS: [keyof typeof PARAMS, string][] = [
   ['searchTime', 'búsqueda (s)'],
   ['searchRadius', 'radio de búsqueda (celdas)'],
   ['creatureWalk', 'criaturas caminando (m/s)'],
-  ['guardSpeed', 'guardia máx. (m/s)'],
+]
+
+const PACE_LABELS: [keyof typeof PACE, string][] = [
+  ['sneakSpeed', 'guardia sigilo (m/s)'],
+  ['walkSpeed', 'guardia caminar (m/s)'],
+  ['runSpeed', 'guardia correr (m/s)'],
+  ['pushMin', 'empuje para moverse (0–1)'],
+  ['pushWalk', 'empuje para caminar (0–1)'],
+  ['pushRun', 'empuje para correr (0–1)'],
+  ['hysteresis', 'histéresis del empuje'],
 ]
 
 function NumberField({ label, get, set }: { label: string; get: () => number; set: (v: number) => void }) {
@@ -139,6 +166,9 @@ function ParamsTab() {
     <div className="dev-params">
       {PARAM_LABELS.map(([k, label]) => (
         <NumberField key={k} label={label} get={() => PARAMS[k]} set={(v) => (PARAMS[k] = v)} />
+      ))}
+      {PACE_LABELS.map(([k, label]) => (
+        <NumberField key={k} label={label} get={() => PACE[k]} set={(v) => (PACE[k] = v)} />
       ))}
       {NAMES.map((n) => (
         <NumberField

@@ -320,3 +320,22 @@ export function knife(k: Kit, out: AudioNode, t: number) {
     osc(k.c, p, 'sine', hz * vary(0.02), t, 0.8)
   }
 }
+
+/**
+ * The flashlight switch: a short plastic click (a bright tick, then the slider's softer tock). Switching on ends a
+ * little higher than switching off, so the ear can tell which way it went.
+ */
+export function flashlightClick(k: Kit, out: AudioNode, t: number, on: boolean) {
+  const tick = filterNode(k.c, out, 'bandpass', (on ? 3600 : 3000) * vary(0.05), 4)
+  const g1 = gainNode(k.c, tick)
+  ad(g1.gain, t, 0.001, 0.32, 0.018)
+  noise(k, g1, t, 0.03)
+  const at = t + 0.028
+  const tock = filterNode(k.c, out, 'bandpass', (on ? 1900 : 1500) * vary(0.05), 3)
+  const g2 = gainNode(k.c, tock)
+  ad(g2.gain, at, 0.001, 0.2, 0.03)
+  noise(k, g2, at, 0.04)
+  const body = gainNode(k.c, out)
+  ad(body.gain, t, 0.001, 0.05, 0.04)
+  osc(k.c, body, 'triangle', on ? 950 : 780, t, 0.06)
+}

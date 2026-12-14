@@ -1,22 +1,33 @@
 import { useAnimations, useGLTF, useKeyboardControls } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { Group, LoopOnce, Object3D, SpotLight, Vector3, type AnimationAction, type Mesh } from 'three'
+import {
+  Group,
+  LoopOnce,
+  Object3D,
+  Quaternion,
+  SpotLight,
+  Vector3,
+  type AnimationAction,
+  type Mesh,
+} from 'three'
 import { clipPhase, crossedHalf } from '../audio/cues'
 import { guardStep } from '../audio/engine'
 import { guard, stabbing, updateStab } from '../game/combat'
-import { look, moveInput } from '../game/controls'
+import { PITCH_MIN, beam, look, moveInput } from '../game/controls'
 import { Control } from '../game/input'
 import { HIDE_SPOTS, KEY_SPOTS, START, cameraBlocked, collideCircle, hasEntered, isOutside } from '../game/level'
 import { devEnabled } from '../game/debug'
-import { PARAMS, updateGuardNoise } from '../game/perception'
+import { paceFor, speedFor, type HeldPace, type Pace } from '../game/pace'
+import { guardNoise, updateGuardNoise } from '../game/perception'
 import { nearestHideSpot, playerPosition } from '../game/senses'
 import { entranceClosed, isLive, useGame } from '../game/store'
 import { useKnife } from './knife'
 
 // Security guard (Blender model, art-source/guardia/build_guardia.py) with a third-person camera that orbits it.
-// Movement is camera-relative: pushing the joystick forward walks away from the camera.
-// Top speed (m/s) is PARAMS.guardSpeed (game/perception.ts), live-tunable in the developer mode.
+// Movement is camera-relative: pushing the joystick forward walks away from the camera. The push picks one of
+// three paces (sneak, walk, run; game/pace.ts) that sets the speed, the animation and the footstep noise.
+// The flashlight is held steady in the right hand and aims where the camera looks (see aimArm).
 export const PLAYER_RADIUS = 0.35
 const CAMERA_DISTANCE = 4.5
 const HIDE_BODY_BELOW = 1.0 // m: closer than this the camera is at the guard's head and the body is hidden
@@ -25,9 +36,19 @@ const CAMERA_STEP = 0.15 // m between collision samples along the camera ray
 const TURN_RATE = 12 // how fast the body faces the walking direction
 const MODEL_URL = '/models/guardia.glb'
 // Speeds the clips were authored at (m/s): the playback rate follows the real speed so feet do not slide.
+const CLIP_SNEAK_SPEED = 1.3
 const CLIP_WALK_SPEED = 1.4
 const CLIP_RUN_SPEED = 4
-const RUN_ABOVE = 2.4 // m/s: switch walk -> run
+const PACE_CLIP = { quieto: 'idle', sigilo: 'sneak', caminar: 'walk', correr: 'run' } as const
+// Flashlight aim (provisional): the beam follows the camera's view within this much yaw either side of the body;
+// beyond it the arm stays at the limit, and a standing guard turns to follow.
+const BEAM_YAW_LIMIT = 0.95 // rad, about 55°
+const BODY_FOLLOW_RATE = 7
+const BEAM_PITCH_GAIN = 0.9 // beam pitch per camera pitch: looking down more points the beam lower
+const BEAM_PITCH_MIN = -0.7 // rad, at most about 40° down
+const BEAM_PITCH_MAX = 0.1
+const BEAM_SMOOTH = 10 // 1/s: the beam eases to the camera's view, so it never trembles
+const BEAM_INTENSITY = 14
 const KEY_PICK_RADIUS = 1.3 // m from the key or the knife
 // Hidden view: under a desk the eye is low, looking out from under the top; in a wardrobe it looks out through the
 // door's slats. The look drag turns the view at most this far either side of straight out.
@@ -35,12 +56,46 @@ const HIDDEN_EYE = { escritorio: { y: 0.42, out: -0.08 }, armario: { y: 1.58, ou
 const HIDDEN_YAW = 0.85
 
 export { playerPosition }
-/** Current ground speed (m/s) and whether the body is drawn, read by the guard model each frame. */
-const motion = { speed: 0, showBody: true }
+/** Current ground speed (m/s), body yaw and whether the body is drawn, read by the guard model each frame. */
+const motion = { speed: 0, facing: START.facing, showBody: true }
+let lastPace: Pace = 'quieto'
 
 const dir = new Vector3()
 const target = new Vector3()
 const ray = new Vector3()
+
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+/** The camera's forward direction on the ground, as a yaw (0 = +z): where the beam wants to point. */
+const beamGoalYaw = () => look.yaw + Math.PI
+/** The beam's pitch for the camera's pitch: the camera looks down at the guard, the beam a little less. */
+const beamGoalPitch = () =>
+  Math.min(BEAM_PITCH_MAX, Math.max(BEAM_PITCH_MIN, -(look.pitch - PITCH_MIN) * BEAM_PITCH_GAIN - 0.05))
+
+const UP = new Vector3(0, 1, 0)
+const NO_TURN = new Quaternion()
+const qTurn = new Quaternion()
+const qBone = new Quaternion()
+const qParent = new Quaternion()
+const vNow = new Vector3()
+const vWant = new Vector3()
+
+/**
+ * Points the flashlight: after the animation mixer has posed the arm, turns the upper arm about the shoulder so the
+ * beam bone's +Y (the light's direction) points at (yaw, pitch) in the world. The whole arm turns rigidly, so the
+ * hand keeps the firm grip authored in Blender; the clips' own torso sway is cancelled as well. `weight` blends from
+ * the clip's pose (0) to fully aimed (1).
+ */
+function aimArm(upper: Object3D, tip: Object3D, yaw: number, pitch: number, weight: number) {
+  if (weight <= 0 || !upper.parent) return
+  tip.getWorldQuaternion(qBone)
+  vNow.copy(UP).applyQuaternion(qBone)
+  vWant.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
+  qTurn.setFromUnitVectors(vNow, vWant)
+  if (weight < 1) qTurn.slerpQuaternions(NO_TURN, qBone.copy(qTurn), weight)
+  upper.getWorldQuaternion(qBone)
+  upper.parent.getWorldQuaternion(qParent)
+  upper.quaternion.copy(qParent.invert().multiply(qTurn.multiply(qBone)))
+}
 
 export default function Player() {
   const body = useRef<Group>(null)
@@ -83,7 +138,8 @@ export default function Player() {
     }
     if (hidden !== null) {
       motion.speed = 0
-      updateGuardNoise(0)
+      lastPace = 'quieto'
+      updateGuardNoise('quieto', 0, 0)
       motion.showBody = false
       const spot = HIDE_SPOTS[hidden]
       const eye = HIDDEN_EYE[spot.kind]
@@ -103,34 +159,48 @@ export default function Player() {
       return
     }
 
+    let pace: Pace = 'quieto'
+    let push = 0
     if (!isLive(state)) motion.speed = 0
     if (isLive(state)) {
       const keys = getKeys()
-      let ix = moveInput.x + (keys.right ? 1 : 0) - (keys.left ? 1 : 0)
-      let iy = moveInput.y + (keys.forward ? 1 : 0) - (keys.back ? 1 : 0)
+      const kx = (keys.right ? 1 : 0) - (keys.left ? 1 : 0)
+      const ky = (keys.forward ? 1 : 0) - (keys.back ? 1 : 0)
+      let ix = moveInput.x + kx
+      let iy = moveInput.y + ky
       const len = Math.hypot(ix, iy)
       if (len > 1) {
         ix /= len
         iy /= len
       }
+      push = Math.min(len, 1)
+      // Keyboard: WASD walks, Shift runs, C sneaks. The joystick: the push picks the pace (game/pace.ts).
+      const held: HeldPace = kx || ky ? (keys.run ? 'correr' : keys.sneak ? 'sigilo' : 'caminar') : null
 
       const now = state.elapsed
       const striking = stabbing(now)
-      motion.speed = len > 0.05 && !striking ? PARAMS.guardSpeed * Math.min(len, 1) : 0
+      pace = striking ? 'quieto' : paceFor(push, lastPace, held)
+      motion.speed = speedFor(pace, push, held)
       if (striking) {
         // The stab commits: no walking, the body turns fast to where the stab aims (aim assist in combat.ts).
         const diff = Math.atan2(Math.sin(guard.facing - player.rotation.y), Math.cos(guard.facing - player.rotation.y))
         player.rotation.y += diff * Math.min(1, 30 * delta)
-      } else if (len > 0.05) {
+      } else if (pace !== 'quieto') {
         // Camera forward on the ground is (-sin yaw, -cos yaw); right is (cos yaw, -sin yaw).
         const s = Math.sin(look.yaw)
         const c = Math.cos(look.yaw)
-        dir.set(ix * c - iy * s, 0, -ix * s - iy * c)
-        player.position.addScaledVector(dir, PARAMS.guardSpeed * len * delta)
+        dir.set(ix * c - iy * s, 0, -ix * s - iy * c).normalize()
+        player.position.addScaledVector(dir, motion.speed * delta)
         const facing = Math.atan2(dir.x, dir.z)
         const diff = Math.atan2(Math.sin(facing - player.rotation.y), Math.cos(facing - player.rotation.y))
         player.rotation.y += diff * Math.min(1, TURN_RATE * delta)
+      } else {
+        // Standing: when the camera looks further round than the arm can aim, the body turns in place to follow.
+        const rel = wrapAngle(beamGoalYaw() - player.rotation.y)
+        const over = Math.abs(rel) - BEAM_YAW_LIMIT
+        if (over > 0) player.rotation.y += Math.sign(rel) * over * Math.min(1, BODY_FOLLOW_RATE * delta)
       }
+      lastPace = pace
 
       if (!striking) guard.facing = player.rotation.y
       updateStab(now)
@@ -150,7 +220,9 @@ export default function Player() {
     }
     playerPosition.x = player.position.x
     playerPosition.z = player.position.z
-    updateGuardNoise(motion.speed) // footsteps the creatures may hear (game/perception.ts)
+    motion.facing = player.rotation.y
+    if (!isLive(state)) lastPace = 'quieto'
+    updateGuardNoise(pace, motion.speed, push) // the one pace: animation, footsteps, hearing (game/perception.ts)
 
     // Third-person camera: orbit at (yaw, pitch); pulled in when a wall, the ceiling or a lintel is in the way.
     target.set(player.position.x, CAMERA_TARGET_HEIGHT, player.position.z)
@@ -185,9 +257,11 @@ export default function Player() {
   )
 }
 
-// The rigged guard: picks idle / walk / run from the ground speed and carries a flashlight beam on the
-// `linterna_luz` bone (its local +Y is the beam direction). With the knife: the knife hangs from `cuchillo_mano`
-// (left hand) and the attack button plays `stab`.
+// The rigged guard: plays idle / sneak / walk / run for the pace and carries a flashlight beam on the
+// `linterna_luz` bone (its local +Y is the beam direction), aimed with the camera after the mixer runs. With the
+// knife: the knife hangs from `cuchillo_mano` (left hand) and the attack button plays `stab`.
+// glTF bone names lose their dots in three.js (PropertyBinding.sanitizeNodeName): `upperarm.R` -> `upperarmR`.
+const bone = (root: Object3D, name: string) => root.getObjectByName(name.replace(/\./g, '')) ?? root.getObjectByName(name)
 function GuardModel() {
   const root = useRef<Group>(null)
   const { scene, animations } = useGLTF(MODEL_URL)
@@ -206,8 +280,8 @@ function GuardModel() {
     return list
   }, [scene])
 
-  const beam = useMemo(() => {
-    const light = new SpotLight('#fff1d6', 14, 16, 0.42, 0.55, 1.4)
+  const flashlight = useMemo(() => {
+    const light = new SpotLight('#fff1d6', BEAM_INTENSITY, 16, 0.42, 0.55, 1.4)
     const aim = new Object3D()
     aim.position.set(0, 1, 0)
     light.target = aim
@@ -217,15 +291,23 @@ function GuardModel() {
   useEffect(() => {
     const tip = scene.getObjectByName('linterna_luz')
     if (!tip) return
-    tip.add(beam.light, beam.aim)
+    tip.add(flashlight.light, flashlight.aim)
     return () => {
-      tip.remove(beam.light, beam.aim)
+      tip.remove(flashlight.light, flashlight.aim)
     }
-  }, [scene, beam])
+  }, [scene, flashlight])
+
+  const arm = useMemo(() => ({ upper: bone(scene, 'upperarm.R'), tip: bone(scene, 'linterna_luz') }), [scene])
+  const aimWeight = useRef(1)
+  const aimSnap = useRef(true)
+  const run = useGame((s) => s.run)
+  useEffect(() => {
+    aimSnap.current = true
+  }, [run])
 
   const knife = useKnife()
   useEffect(() => {
-    const grip = scene.getObjectByName('cuchillo_mano') ?? scene.getObjectByName('hand.L')
+    const grip = scene.getObjectByName('cuchillo_mano') ?? bone(scene, 'hand.L')
     if (!grip) return
     grip.add(knife)
     return () => {
@@ -243,9 +325,12 @@ function GuardModel() {
     stab.clampWhenFinished = true
   }, [actions])
 
-  useFrame(() => {
+  useFrame((_, rawDelta) => {
+    const delta = Math.min(rawDelta, 0.1)
     const state = useGame.getState()
     knife.visible = state.hasKnife && motion.showBody
+    // Off: intensity 0 instead of removing the light, which would recompile every lit material.
+    flashlight.light.intensity = state.flashlightOn ? BEAM_INTENSITY : 0
     const caught = state.outcome === 'caught'
     // A new stab restarts the clip even if the previous one is still the current action.
     if (state.stabAt !== lastStab.current && actions.stab) {
@@ -257,15 +342,7 @@ function GuardModel() {
       }
     }
     const striking = stabbing(state.elapsed) && actions.stab
-    const name = caught
-      ? 'caught'
-      : striking
-        ? 'stab'
-        : motion.speed > RUN_ABOVE
-          ? 'run'
-          : motion.speed > 0
-            ? 'walk'
-            : 'idle'
+    const name = caught ? 'caught' : striking ? 'stab' : PACE_CLIP[guardNoise.pace]
     const next = actions[name]
     if (next && next !== current.current) {
       if (caught) {
@@ -276,11 +353,13 @@ function GuardModel() {
       current.current?.fadeOut(0.2)
       current.current = next
     }
+    if (actions.sneak) actions.sneak.timeScale = Math.max(0.5, motion.speed / CLIP_SNEAK_SPEED)
     if (actions.walk) actions.walk.timeScale = Math.max(0.6, motion.speed / CLIP_WALK_SPEED)
     if (actions.run) actions.run.timeScale = Math.max(0.6, motion.speed / CLIP_RUN_SPEED)
-    // Footsteps: one on each half cycle of the walk or run clip, so they follow the real cadence (audio/cues.ts).
+    // Footsteps: one on each half cycle of the sneak, walk or run clip, so they follow the real cadence
+    // (audio/cues.ts); how they sound comes from the pace.
     const gait = current.current
-    if (gait && (gait === actions.walk || gait === actions.run) && motion.speed > 0) {
+    if (gait && (gait === actions.sneak || gait === actions.walk || gait === actions.run) && motion.speed > 0) {
       const phase = clipPhase(gait.time, gait.getClip().duration)
       if (gait !== stepClip.current) {
         if (!stepClip.current) guardStep() // the first step when setting off
@@ -288,6 +367,26 @@ function GuardModel() {
       } else if (crossedHalf(stepPhase.current, phase)) guardStep()
       stepPhase.current = phase
     } else stepClip.current = null
+
+    // Flashlight aim: the camera's view, held within reach of the arm, eased so the beam never trembles.
+    const rel = Math.max(-BEAM_YAW_LIMIT, Math.min(BEAM_YAW_LIMIT, wrapAngle(beamGoalYaw() - motion.facing)))
+    const goalYaw = motion.facing + rel
+    const goalPitch = beamGoalPitch()
+    if (aimSnap.current) {
+      beam.yaw = goalYaw
+      beam.pitch = goalPitch
+      aimSnap.current = false
+    } else {
+      const k = 1 - Math.exp(-BEAM_SMOOTH * delta)
+      beam.yaw += wrapAngle(goalYaw - beam.yaw) * k
+      beam.pitch += (goalPitch - beam.pitch) * k
+    }
+    beam.rel = wrapAngle(beam.yaw - motion.facing)
+    beam.atLimit = Math.abs(wrapAngle(beamGoalYaw() - motion.facing)) > BEAM_YAW_LIMIT
+    // Caught: let the clip's cowering arm take over.
+    aimWeight.current = caught ? Math.max(0, aimWeight.current - delta / 0.25) : Math.min(1, aimWeight.current + delta / 0.25)
+    if (arm.upper && arm.tip) aimArm(arm.upper, arm.tip, beam.yaw, beam.pitch, aimWeight.current)
+
     // Hide only the meshes when the camera is at the head: hiding lights would recompile shaders.
     for (const m of meshes) m.visible = motion.showBody
   })

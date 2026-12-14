@@ -41,6 +41,8 @@ export type SoundId =
   | 'armario-sale'
   | 'llave'
   | 'cuchillo'
+  | 'linterna-on'
+  | 'linterna-off'
 
 type PlayArgs = { pitch: number; running: boolean }
 type SoundDef = {
@@ -65,6 +67,8 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
   'armario-sale': { label: 'armario, salir', positional: false, peak: 0.35, play: (k, o, t) => S.wardrobeOut(k, o, t) },
   llave: { label: 'llave', positional: false, peak: 0.2, play: (k, o, t) => S.keys(k, o, t) },
   cuchillo: { label: 'cuchillo', positional: false, peak: 0.3, play: (k, o, t) => S.knife(k, o, t) },
+  'linterna-on': { label: 'linterna, encender', positional: false, peak: 0.32, play: (k, o, t) => S.flashlightClick(k, o, t, true) },
+  'linterna-off': { label: 'linterna, apagar', positional: false, peak: 0.32, play: (k, o, t) => S.flashlightClick(k, o, t, false) },
 }
 
 const AMBIENCE_LEVEL = 0.05 // building hum and fluorescent buzz: well under the sneaking steps' peak
@@ -356,6 +360,8 @@ export function initAudio() {
     if (s.run !== prev.run) for (const k of Object.keys(voiceMemory)) delete voiceMemory[k as CreatureName]
     if (s.hasKey && !prev.hasKey) playSound('llave')
     if (s.hasKnife && !prev.hasKnife) playSound('cuchillo')
+    // Not when a new run or the title screen switches it back on.
+    if (s.flashlightOn !== prev.flashlightOn && s.run === prev.run && s.screen !== 'title') playSound(s.flashlightOn ? 'linterna-on' : 'linterna-off')
     // Not on a new run or on leaving to the title, which also clear the hiding place.
     if (s.hiddenIn !== prev.hiddenIn && s.run === prev.run && s.screen !== 'title') {
       const spot = HIDE_SPOTS[s.hiddenIn ?? prev.hiddenIn!]

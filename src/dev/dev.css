@@ -152,6 +152,18 @@
   border-radius: inherit;
 }
 
+/* Joystick push with the pace thresholds marked (Guardia tab). */
+.dev-push {
+  display: inline-block;
+  width: calc(70 * var(--ui-px));
+  margin: 0 calc(6 * var(--ui-px)) 0 0;
+  vertical-align: middle;
+}
+
+.dev-push span {
+  background: #ffd27a;
+}
+
 .dev-meter i {
   position: absolute;
   top: -1px;

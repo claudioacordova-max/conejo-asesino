@@ -33,6 +33,8 @@ type GameState = {
   unhiddenAt: number // elapsed time when the guard last came out
   revealedSpot: number | null // hiding place the guard was pulled out of
   nearSpot: number | null // hiding place within reach (drives the action button)
+  flashlightOn: boolean // starts on every run; stage 14 makes it matter to the creatures
+  toggleFlashlight: () => void
   hide: (spot: number, seenBy: string[]) => void
   unhide: () => void
   setNear: (spot: number | null) => void
@@ -66,6 +68,7 @@ const freshRun = {
   stabAt: -Infinity,
   stabHit: null as boolean | null,
   stabCooldownUntil: 0,
+  flashlightOn: true,
 }
 /** Key and knife on two different tables, drawn anew every run. */
 function drawSpots() {
@@ -116,6 +119,7 @@ export const useGame = create<GameState>()((set, get) => ({
   hide: (spot, seenBy) =>
     set((s) => (isLive(s) && s.phase === 'inside' && s.hiddenIn === null ? { hiddenIn: spot, seenBy } : {})),
   unhide: () => set((s) => (isLive(s) && s.hiddenIn !== null ? { hiddenIn: null, seenBy: [], unhiddenAt: s.elapsed } : {})),
+  toggleFlashlight: () => set((s) => (isLive(s) ? { flashlightOn: !s.flashlightOn } : {})),
   setNear: (nearSpot) => set((s) => (s.nearSpot === nearSpot ? {} : { nearSpot })),
   togglePause: () =>
     set((s) =>

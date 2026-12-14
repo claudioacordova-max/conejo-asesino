@@ -3,7 +3,7 @@ import { HIDE_SPOTS } from '../game/level'
 import { toggleHide } from '../game/senses'
 import { useGame } from '../game/store'
 import { isMobileTarget } from '../game/target'
-import { DoorIcon, ExitIcon, HideIcon, KeyIcon, KnifeIcon, PauseIcon } from './icons'
+import { DoorIcon, ExitIcon, FlashlightIcon, HideIcon, KeyIcon, KnifeIcon, PauseIcon } from './icons'
 
 // HUD anchored to the stage corners: the current objective at the top centre and the always-visible pause button.
 export default function Hud() {
@@ -58,6 +58,8 @@ export default function Hud() {
 
       {showAttack && <AttackButton />}
 
+      {!caught && !paused && <FlashlightButton />}
+
       {armed && !caught && (
         <div className="hud-corner hud-top-left hud-items" aria-label="Objetos">
           <KnifeIcon />
@@ -75,6 +77,29 @@ export default function Hud() {
           <PauseIcon />
         </button>
       </div>
+    </div>
+  )
+}
+
+// Flashlight on/off (L key on desktop): a smaller round button above the action buttons, in the right thumb's reach.
+function FlashlightButton() {
+  const on = useGame((s) => s.flashlightOn)
+  const toggle = useGame((s) => s.toggleFlashlight)
+  const label = on ? 'Apagar la linterna' : 'Encender la linterna'
+  return (
+    <div className="hud-light">
+      <button
+        type="button"
+        className={`ui-button ui-icon-button${on ? ' is-on' : ''}`}
+        aria-label={isMobileTarget ? label : `${label} (L)`}
+        aria-pressed={on}
+        onPointerDown={(e) => {
+          e.preventDefault()
+          toggle()
+        }}
+      >
+        <FlashlightIcon on={on} />
+      </button>
     </div>
   )
 }

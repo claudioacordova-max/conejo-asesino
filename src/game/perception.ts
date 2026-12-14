@@ -1,6 +1,7 @@
 import { pathCells } from './chase'
 import { debugLog } from './debug'
 import { CELL, lineOfSight, type Point } from './level'
+import type { Pace } from './pace'
 
 // Creature perception (GAME.md, rules «Percepción» and «Sin ayudas en pantalla»). The creatures do not know where the
 // guard is: they patrol, grow suspicious and walk to what they glimpse or hear, hunt while they see the guard and
@@ -35,8 +36,6 @@ export const PARAMS = {
   nearDist: 2, // m: at or under this the meter fills in fillNear
   drainTime: 2, // s for a full meter to empty once the guard is out of view
   suspectAt: 0.5, // meter level that makes a creature suspicious (diseñador: half full)
-  stealthMax: 1.5, // m/s: up to this the guard is sneaking (diseñador)
-  walkMax: 3, // m/s: up to this walking; faster is running (diseñador)
   noiseStealth: 0, // m (diseñador)
   noiseWalk: 3, // m (diseñador)
   noiseRun: 8, // m (diseñador)
@@ -47,8 +46,8 @@ export const PARAMS = {
   searchTime: 8, // s looking around the last known point
   searchRadius: 3, // cells (Manhattan) around it
   creatureWalk: 1.5, // m/s while patrolling, investigating or searching
-  guardSpeed: 4, // m/s, the guard at full joystick push (scene/Player.tsx)
 }
+// The guard's paces and speeds live in pace.ts (PACE).
 
 /** How far a creature sees right now. Stage 14 (light and darkness) scales this per creature and moment. */
 export function viewRangeFor(_name: CreatureName, _at: Point, _target: Point): number {
@@ -84,15 +83,8 @@ export function stepMeter(meter: number, seen: boolean, d: number, range: number
 
 // ---- Hearing -------------------------------------------------------------------------------------------------------
 
-export type Pace = 'quieto' | 'sigilo' | 'caminar' | 'correr'
-
-/** The guard's pace from the ground speed. Stage 13 replaces this with real stealth, walk and run. */
-export function paceFor(speed: number): Pace {
-  if (speed <= 0.05) return 'quieto'
-  if (speed <= PARAMS.stealthMax) return 'sigilo'
-  if (speed <= PARAMS.walkMax) return 'caminar'
-  return 'correr'
-}
+// The pace itself is decided once per frame by paceFor (pace.ts) from the joystick push; here it only sets the noise.
+export type { Pace }
 
 export function footstepRadius(pace: Pace): number {
   return pace === 'correr' ? PARAMS.noiseRun : pace === 'caminar' ? PARAMS.noiseWalk : pace === 'sigilo' ? PARAMS.noiseStealth : 0
@@ -115,12 +107,17 @@ export function hears(c: Point, src: Point, radius: number): boolean {
   return noiseDistance(c, src) <= radius
 }
 
-/** The guard's footsteps this frame (the player updates it; the developer mode shows it). */
-export const guardNoise = { speed: 0, pace: 'quieto' as Pace, radius: 0 }
+/**
+ * The guard's gait this frame: the pace chosen by paceFor (pace.ts), the joystick push, the ground speed and the
+ * footstep noise radius. The player updates it; the animation, the footstep sounds, the creatures' hearing and the
+ * developer mode read it.
+ */
+export const guardNoise = { speed: 0, push: 0, pace: 'quieto' as Pace, radius: 0 }
 
-export function updateGuardNoise(speed: number) {
+export function updateGuardNoise(pace: Pace, speed: number, push: number) {
+  guardNoise.pace = speed > 0 ? pace : 'quieto'
   guardNoise.speed = speed
-  guardNoise.pace = paceFor(speed)
+  guardNoise.push = push
   guardNoise.radius = footstepRadius(guardNoise.pace)
 }
 
@@ -180,6 +177,7 @@ export function newBrain(at: Point, facing: number): Brain {
 export function resetPerception() {
   noises.length = 0
   guardNoise.speed = 0
+  guardNoise.push = 0
   guardNoise.pace = 'quieto'
   guardNoise.radius = 0
 }

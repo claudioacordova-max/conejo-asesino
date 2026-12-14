@@ -468,6 +468,38 @@ html[data-target^='mobile'] body {
   animation: action-in 200ms ease-out;
 }
 
+/* Flashlight on/off: a smaller round button above «Atacar» / «Esconderse», clear of the attack notes, still in the
+   right thumb's arc and leaving most of the camera drag zone free. Lit (warm) when on. */
+.hud-light {
+  position: absolute;
+  right: calc(68 * var(--ui-px));
+  bottom: calc(164 * var(--ui-px));
+  pointer-events: auto;
+}
+
+.hud-light .ui-button {
+  width: calc(56 * var(--ui-px));
+  height: calc(56 * var(--ui-px));
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  border-color: rgb(255 255 255 / 0.3);
+  background: rgb(20 18 20 / 0.72);
+  color: rgb(242 244 247 / 0.6);
+  touch-action: none;
+}
+
+.hud-light .ui-button.is-on {
+  border-color: rgb(255 210 122 / 0.6);
+  color: #ffd27a;
+}
+
+.hud-light .ui-button .icon {
+  width: calc(26 * var(--ui-px));
+  height: calc(26 * var(--ui-px));
+}
+
 .hud-items {
   display: flex;
   gap: calc(6 * var(--ui-px));

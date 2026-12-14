@@ -1,6 +1,6 @@
 """Construye el protagonista "guardia de seguridad" desde cero: malla low-poly facetada por
 anillos (loft), textura de atlas procedural (uniforme, cara, "SEGURIDAD" en la espalda),
-esqueleto de 22 huesos con pesos suaves y 5 acciones.
+esqueleto de 22 huesos con pesos suaves y 6 acciones.
 
 Uso (Blender 5.3, modo de fondo):
   blender --background --factory-startup --python-exit-code 1 --python build_guardia.py -- \
@@ -12,8 +12,10 @@ Hueso hoja `linterna_luz` (hijo de hand.R) en la punta de la linterna; su eje +Y
 en la dirección del haz.
 Hueso hoja `cuchillo_mano` (hijo de hand.L, peso 0) en el centro del mango que agarra el puño izq.;
 su eje +Y local es la dirección de la hoja (en reposo, brazo colgando: hacia delante, -Y del armazón).
-Acciones (30 fps, sin root motion): idle, walk, run (cíclicas), caught (una vez, 1 s),
+Acciones (30 fps, sin root motion): idle, walk, run, sneak (cíclicas), caught (una vez, 1 s),
 stab (una vez, 10 fotogramas = 0,33 s; impacto en el 5).
+Brazo dcho. firme (etapa 13): en idle, walk, run y sneak sostiene la linterna delante, a la altura del
+pecho, con la misma pose y sin balanceo (FIRM_ARM); el juego lo apunta hacia donde mira la cámara.
 """
 import math
 import os
@@ -882,6 +884,16 @@ def flashlight_arm(P, up=-12.0, fore=-58.0, hand=-2.0, yaw=10.0, bob=0.0):
     P.rot("hand.R", x=D(hand))
 
 
+# Linterna firme: brazo adelantado, antebrazo casi horizontal, mano delante del pecho y haz al frente.
+FIRM_ARM = dict(up=-32.0, fore=-60.0, hand=-2.0, yaw=16.0)
+FIRM_CLAVICLE = -3.0
+
+
+def firm_arm(P):
+    flashlight_arm(P, **FIRM_ARM)
+    P.rot("clavicle.R", z=D(FIRM_CLAVICLE))
+
+
 def pose_idle(P, f, n):
     p = f / n
     breath = math.sin(TAU * p * 2)
@@ -896,9 +908,8 @@ def pose_idle(P, f, n):
     P.rot("neck", x=D(-2), z=yaw * 0.35)
     P.rot("head", x=D(6) + D(4) * math.sin(TAU * 2 * p + 1), z=yaw * 0.65, y=D(3) * math.sin(TAU * p + 2))
     P.rot("chest", x=D(2) - D(1.5) * breath, z=yaw * 0.2)
-    # linterna: frente-abajo, sigue un poco a la mirada
-    flashlight_arm(P, up=-14, fore=-56, hand=-4, yaw=12 + math.degrees(yaw) * 0.3, bob=1.2 * breath)
-    P.rot("clavicle.R", z=D(-3))
+    # linterna: firme al frente (el juego la apunta con la cámara)
+    firm_arm(P)
     # brazo izq. tenso, algo encogido
     P.rot("clavicle.L", z=D(4) + D(1) * breath)
     P.rot("upperarm.L", x=D(-6) + D(1.5) * math.sin(TAU * p + 1), y=D(4))
@@ -961,22 +972,79 @@ def gait(P, f, n, run):
         P.rot("upperarm.L", x=a - D(10), y=D(8))
         P.rot("forearm.L", x=D(-75) + D(15) * math.sin(TAU * p + 0.6))
         P.rot("hand.L", x=D(-10))
-        P.rot("upperarm.R", x=-a - D(15), z=D(8), y=D(-6))
-        P.rot("forearm.R", x=D(-80) + D(22) * math.sin(TAU * p + 0.9))
-        P.rot("hand.R", x=D(-8) + D(14) * math.sin(TAU * p + 1.7))
+        firm_arm(P)
     else:
         # cauteloso: cabeza baja, escudriña; linterna al frente con leve vaivén
         P.rot("neck", x=D(4), z=D(6) * math.sin(TAU * p + 0.5))
         P.rot("head", x=D(4) + D(2) * math.sin(TAU * 2 * p + 0.6), z=D(10) * math.sin(TAU * p + 0.9))
         P.rot("upperarm.L", x=D(14) * sw - D(4), y=D(4))
         P.rot("forearm.L", x=D(-25) + D(3) * sw)
-        flashlight_arm(P, up=-14, fore=-58, hand=-3, yaw=12 + 4 * math.sin(TAU * p), bob=2.0 * math.sin(TAU * 2 * p))
+        firm_arm(P)
+
+
+SNEAK_V = 1.3        # m/s de autor
+SNEAK_BETA = 0.62    # fracción de apoyo: los pies pasan mucho tiempo en el suelo
+SNEAK_HZ = 0.75      # caderas bajas (caminar: 0,885)
+
+
+def gait_sneak(P, f, n):
+    """Caminar agachado: caderas bajas, rodillas flexionadas, torso inclinado, pasos cortos y cuidadosos
+    (el pie sube poco, avanza despacio y se posa suave). En el sitio y cíclico."""
+    p = f / n
+    T = n / FPS
+    S = SNEAK_V * T * SNEAK_BETA / 2
+    lift = 0.055
+    feet = {}
+    for nm, ph in (("L", 0.15), ("R", 0.65)):
+        s = (p + ph) % 1.0
+        if s < SNEAK_BETA:
+            fwd = S - 2 * S * (s / SNEAK_BETA)
+            z = ANKLE_Z
+            extra = 0.0
+        else:
+            sw = (s - SNEAK_BETA) / (1 - SNEAK_BETA)
+            # Hermite: en los extremos la velocidad del pie iguala la del apoyo (se posa sin tirón)
+            m = -2 * S * (1 - SNEAK_BETA) / SNEAK_BETA
+            h00, h10 = 2 * sw ** 3 - 3 * sw ** 2 + 1, sw ** 3 - 2 * sw ** 2 + sw
+            h01, h11 = -2 * sw ** 3 + 3 * sw ** 2, sw ** 3 - sw ** 2
+            fwd = h00 * -S + h10 * m + h01 * S + h11 * m
+            z = ANKLE_Z + lift * math.sin(math.pi * sw)
+            extra = D(-10) * math.sin(math.pi * sw)   # punta un poco arriba al pasar
+        feet[nm] = (fwd, z, extra)
+    hz = SNEAK_HZ + 0.008 * math.cos(TAU * 2 * p)
+    hy = 0.035  # caderas algo atrás para equilibrar el torso inclinado
+    out = {}
+    for nm, (fwd, z, extra) in feet.items():
+        rel = fwd + hy  # avance del tobillo respecto a la cadera
+        need = hz - math.sqrt(max(0.0, LMAX ** 2 - rel ** 2))
+        raise_ = max(0.0, need - z)
+        z = max(z, need)
+        pitch = math.asin(min(1.0, raise_ / 0.14)) * (1.0 if fwd < 0 else -0.7)
+        out[nm] = (-fwd, z, pitch + extra)
+    P.loc("hips", y=hy, z=hz - HIP_Z, x=0.014 * math.sin(TAU * p))
+    set_legs(P, hy, hz, out)
+    sw = math.sin(TAU * p)
+    P.rot("hips", z=D(4) * sw, y=D(2.5) * math.cos(TAU * p))
+    P.rot("spine", x=D(19), z=-D(2) * sw)
+    P.rot("chest", x=D(15) + D(1) * math.sin(TAU * 2 * p), z=-D(2) * sw)
+    # cabeza erguida hacia delante, escudriña despacio
+    P.rot("neck", x=D(-16), z=D(4) * math.sin(TAU * p + 0.5))
+    P.rot("head", x=D(-12), z=D(8) * math.sin(TAU * p + 0.9))
+    # brazo izq. recogido delante, apenas se mueve
+    P.rot("clavicle.L", z=D(3))
+    P.rot("upperarm.L", x=D(-22) + D(4) * sw, y=D(4), z=D(-6))
+    P.rot("forearm.L", x=D(-62))
+    P.rot("hand.L", x=D(-8))
+    # linterna firme, con el brazo levantado lo que se inclina el torso: el haz sigue al frente
+    flashlight_arm(P, **dict(FIRM_ARM, up=FIRM_ARM["up"] - 28))
+    P.rot("clavicle.R", z=D(FIRM_CLAVICLE))
 
 
 def pose_caught(P, f, n):
     # 0 reposo, 5 sobresalto, 13 paso atrás, 21 agachado cubriéndose, 30 aguanta temblando
     K = [
-        (0, dict(hy=0.0, hz=-0.025, ry=0.0, sp=4, ch=2, nk=-2, hd=6, ua=-14, fa=-56, hd_r=-4, uz=12,
+        (0, dict(hy=0.0, hz=-0.025, ry=0.0, sp=4, ch=2, nk=-2, hd=6, ua=FIRM_ARM["up"], fa=FIRM_ARM["fore"],
+                 hd_r=FIRM_ARM["hand"], uz=FIRM_ARM["yaw"],
                  la=-6, lf=-28, lz=0, cr=0)),
         (5, dict(hy=0.03, hz=-0.03, ry=0.0, sp=-10, ch=-8, nk=-8, hd=-14, ua=-40, fa=-60, hd_r=-15, uz=18,
                  la=-35, lf=-55, lz=10, cr=0.0)),
@@ -1005,7 +1073,7 @@ def pose_caught(P, f, n):
     P.rot("neck", x=D(v["nk"]))
     P.rot("head", x=D(v["hd"]), z=D(-8) * v["cr"])
     flashlight_arm(P, up=v["ua"], fore=v["fa"], hand=v["hd_r"], yaw=v["uz"] + shake)
-    P.rot("clavicle.R", z=D(-6) * v["cr"])
+    P.rot("clavicle.R", z=D(FIRM_CLAVICLE) * (1 - v["cr"]) + D(-6) * v["cr"])
     P.rot("clavicle.L", z=D(6) * v["cr"])
     P.rot("upperarm.L", x=D(v["la"]), z=D(-v["lz"] - shake))
     P.rot("forearm.L", x=D(v["lf"]))
@@ -1015,17 +1083,17 @@ def pose_caught(P, f, n):
 # Claves de la estocada: valores en grados salvo hy/hz/lfy/rfy (m) y rfp (rad).
 STAB_IDLE = dict(hy=0.0, hz=-0.025, hpz=0, lfy=-0.05, rfy=0.06, rfp=0, sp=4, spz=0, ch=2, chz=4.2,
                  nk=-2, nkz=7.3, hd=9.4, hdz=13.6, cll=4, ua=-4.7, uay=4, uaz=0, fa=-28, hl=-5,
-                 fu=-14, ff=-56, fy=18.3)  # = idle en su fotograma 0
+                 fu=FIRM_ARM["up"], ff=FIRM_ARM["fore"], fy=FIRM_ARM["yaw"])  # = idle en su fotograma 0
 STAB_KEYS = [
     (0, STAB_IDLE),
     (2, dict(STAB_IDLE, hy=0.025, hz=-0.05, hpz=6, sp=6, spz=5, ch=4, chz=9, nk=0, nkz=-4, hd=4, hdz=-8,
              cll=8, ua=26, uay=8, uaz=4, fa=-100, hl=20, fy=8)),
     (5, dict(STAB_IDLE, hy=-0.14, hz=-0.085, hpz=-5, lfy=-0.36, rfy=0.08, rfp=-0.35, sp=8, spz=-3, ch=6,
              chz=-4, nk=-4, nkz=4, hd=-2, hdz=6, cll=-12, ua=-112, uay=0, uaz=24, fa=-4, hl=82,
-             fu=-12, fy=22)),
+             )),
     (7, dict(STAB_IDLE, hy=-0.13, hz=-0.08, hpz=-4, lfy=-0.36, rfy=0.08, rfp=-0.3, sp=8, spz=-2, ch=6,
              chz=-3, nk=-4, nkz=3, hd=-1, hdz=5, cll=-10, ua=-104, uay=1, uaz=21, fa=-12, hl=76,
-             fu=-12, fy=23)),
+             )),
     (10, STAB_IDLE),
 ]
 
@@ -1053,8 +1121,8 @@ def pose_stab(P, f, n):
     P.rot("chest", x=D(v["ch"]), z=D(v["chz"]))
     P.rot("neck", x=D(v["nk"]), z=D(v["nkz"]))
     P.rot("head", x=D(v["hd"]), z=D(v["hdz"]))
-    flashlight_arm(P, up=v["fu"], fore=v["ff"], hand=-4, yaw=v["fy"])
-    P.rot("clavicle.R", z=D(-3))
+    flashlight_arm(P, up=v["fu"], fore=v["ff"], hand=FIRM_ARM["hand"], yaw=v["fy"])
+    P.rot("clavicle.R", z=D(FIRM_CLAVICLE))
     P.rot("clavicle.L", z=D(v["cll"]))
     P.rot("upperarm.L", x=D(v["ua"]), y=D(v["uay"]), z=D(v["uaz"]))
     P.rot("forearm.L", x=D(v["fa"]))
@@ -1067,6 +1135,7 @@ def build_actions(rig):
     clips = [("idle", 120, lambda f, n: pose_idle(P, f, n)),
              ("walk", 30, lambda f, n: gait(P, f, n, run=False)),     # 1,0 s, zancada 1,4 m -> 1,4 m/s
              ("run", 18, lambda f, n: gait(P, f, n, run=True)),       # 0,6 s, zancada 2,4 m -> 4 m/s
+             ("sneak", 28, lambda f, n: gait_sneak(P, f, n)),         # 0,93 s, pasos de 0,6 m -> 1,3 m/s
              ("caught", 30, lambda f, n: pose_caught(P, f, n)),       # 1 s, una vez
              ("stab", 10, lambda f, n: pose_stab(P, f, n))]           # 0,33 s, una vez; impacto en el 5
     acts = []
