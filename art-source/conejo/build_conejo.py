@@ -1,13 +1,17 @@
 """Construye el enemigo "conejo asesino" desde cero: malla de papel facetada, textura
-procedural (papel arrugado + cara pintada), esqueleto de 16 huesos y 4 acciones.
+procedural (papel arrugado + cara pintada), cuchillo en la mano derecha, esqueleto de 16 huesos y 5 acciones.
 
 Uso (Blender 5.3, modo de fondo):
   blender --background --factory-startup --python-exit-code 1 --python build_conejo.py -- \
       [--blend art-source/conejo/conejo.blend] [--glb public/models/conejo.glb] [--seed 7]
 
 Convenciones: metros, origen entre los pies (suelo z=0), frente hacia -Y (=> +Z en glTF).
-Una malla "conejo" con piel sobre la armadura "conejo_rig"; un material M_conejo con T_conejo.
-Acciones (30 fps, sin root motion): idle, walk, run (cíclicas), attack (una vez, 0,8 s).
+Una malla "conejo" con piel sobre la armadura "conejo_rig"; dos materiales que comparten T_conejo:
+M_conejo (papel; también el mango y la guarda negros del cuchillo) y M_cuchillo (hoja metálica).
+El cuchillo sale de art-source/cuchillo/build_cuchillo.py (mismo modelo que public/models/cuchillo.glb, aquí a
+escala KNIFE_SCALE) y va con peso 1 en forearm.R; sus colores están en un rincón libre del atlas (KNIFE_UV).
+Acciones (30 fps, sin root motion): idle, walk, run, stun (cíclicas) y attack (una vez, 0,8 s; golpe en el
+fotograma 15). En todas el cuchillo se orienta en el espacio del mundo (aim_knife) y el antebrazo lo sigue.
 """
 import math
 import os
@@ -18,6 +22,10 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Quaternion, Vector
+
+sys.dont_write_bytecode = True  # sin __pycache__ junto a build_cuchillo.py
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cuchillo"))
+import build_cuchillo as kn  # noqa: E402
 
 FPS = 30
 TEX = 1024
@@ -57,6 +65,18 @@ BONES = {  # nombre: (cabeza, cola, padre)
     "shin.R": ((-LEG_X, 0, 0.5), (-LEG_X, 0, 0.03), "thigh.R"),
 }
 LEG_LEN = 0.5  # cadera->rodilla y rodilla->suelo
+
+# ---------------------------------------------------------------- cuchillo en la mano derecha
+KNIFE_SCALE = 1.5                  # el conejo mide 2,5 m: cuchillo a su escala (el suelto es de tamaño real)
+KNIFE_PX = (758, 676, 256)          # parche de color del cuchillo en el atlas: x, y (desde abajo), lado
+KNIFE_UV = (KNIFE_PX[0] / TEX, KNIFE_PX[1] / TEX, (KNIFE_PX[0] + KNIFE_PX[2]) / TEX,
+            (KNIFE_PX[1] + KNIFE_PX[2]) / TEX)
+KNIFE_TILT = math.radians(35)       # el cuchillo se separa 35° del eje del antebrazo, hacia dentro
+_c, _s = math.cos(KNIFE_TILT), math.sin(KNIFE_TILT)
+# En reposo (brazo colgando, antebrazo hacia -Z): eje de la hoja k0, dirección del filo e0 (hacia fuera)
+KNIFE_K0 = Vector((_s, 0, -_c))
+KNIFE_E0 = Vector((-_c, 0, -_s))
+KNIFE_GRIP = Vector((-ARM_X, 0.0, FORE_Z[0] - 0.02))   # centro del mango: en el extremo del antebrazo
 
 
 def args():
@@ -343,6 +363,10 @@ def make_texture(seed):
     edge = np.minimum.reduce([hx + EAR_W / 2, EAR_W / 2 - hx, EAR_T - hz])
     paint(np.exp(-np.clip(edge, 0, None) / 0.012) * 0.4, color=np.array([0.25, 0.21, 0.16]), sl=sl)
 
+    # ---- parche del cuchillo (negro, acero, bisel) en el rincón libre del atlas ----
+    x0p, y0p, n = KNIFE_PX
+    img[y0p:y0p + n, x0p:x0p + n] = kn.knife_patch(n)
+
     img = np.clip(img, 0, 1)
     rgba = np.concatenate([img, np.ones((N, N, 1))], axis=2).astype(np.float32)
     im = bpy.data.images.new("T_conejo", N, N, alpha=False)
@@ -399,19 +423,48 @@ class Poser:
     def __init__(self, rig):
         self.rig = rig
         self.rest = {b.name: b.matrix_local.to_3x3() for b in rig.data.bones}
+        self.q = {}
+        m = Matrix((KNIFE_E0, KNIFE_K0.cross(KNIFE_E0), KNIFE_K0)).transposed()
+        self.knife_rest_inv = m.transposed()  # ortonormal
 
     def reset(self):
+        self.q = {}
         for pb in self.rig.pose.bones:
             pb.rotation_mode = "QUATERNION"
             pb.rotation_quaternion = Quaternion()
             pb.location = Vector()
 
+    def _set(self, bone, q):
+        """q: rotación en ejes del armazón, aplicada en el marco ya posado del padre."""
+        self.q[bone] = q
+        R = self.rest[bone]
+        self.rig.pose.bones[bone].rotation_quaternion = (R.inverted() @ q @ R).to_quaternion()
+
     def rot(self, bone, x=0.0, y=0.0, z=0.0):
         """Rotación en ejes del armazón (X: + inclina hacia delante (-Y) un hueso que sube;
         Y: alabeo lateral; Z: giro) convertida al espacio local del hueso."""
-        R = self.rest[bone]
-        q = Euler((x, y, z), "XYZ").to_matrix()
-        self.rig.pose.bones[bone].rotation_quaternion = (R.inverted() @ q @ R).to_quaternion()
+        self._set(bone, Euler((x, y, z), "XYZ").to_matrix())
+
+    def world(self, bone):
+        """Rotación acumulada (desde el reposo) de un hueso en ejes del armazón."""
+        chain = []
+        b = self.rig.data.bones[bone]
+        while b:
+            chain.append(b.name)
+            b = b.parent
+        W = Matrix.Identity(3)
+        for name in reversed(chain):
+            W = W @ self.q.get(name, Matrix.Identity(3))
+        return W
+
+    def aim_knife(self, k, e_hint=(-1.0, 0.0, 0.0)):
+        """Gira forearm.R para que la hoja apunte a k (ejes del armazón) con el filo hacia e_hint.
+        Llamar al final de la pose (con caderas, columna, pecho y brazo ya puestos)."""
+        k = Vector(k).normalized()
+        e = Vector(e_hint)
+        e = (e - e.dot(k) * k).normalized()
+        D = Matrix((e, k.cross(e), k)).transposed() @ self.knife_rest_inv
+        self._set("forearm.R", self.world("upperarm.R").transposed() @ D)
 
     def loc(self, bone, x=0.0, y=0.0, z=0.0):
         R = self.rest[bone]
@@ -427,6 +480,19 @@ class Poser:
 
 
 D = math.radians
+
+
+def knife_dir(pitch, side=0.0):
+    """Dirección de la hoja: pitch (grados) 0 = hacia arriba, + hacia delante (-Y), 180 = hacia abajo;
+    side (grados) + la abre hacia fuera (-X, lado del brazo derecho)."""
+    v = Euler((D(pitch), 0.0, 0.0), "XYZ").to_matrix() @ Vector((0, 0, 1))
+    return Euler((0.0, D(-side), 0.0), "XYZ").to_matrix() @ v
+
+
+def knife_arm(P, ux, uy, pitch, side=0.0, uz=0.0):
+    """Brazo derecho con el cuchillo: brazo en ejes del pecho, hoja en ejes del mundo."""
+    P.rot("upperarm.R", x=D(ux), y=D(uy), z=D(uz))
+    P.aim_knife(knife_dir(pitch, side))
 
 
 def pose_idle(P, f, n):
@@ -448,11 +514,14 @@ def pose_idle(P, f, n):
         return 0.0
     P.rot("ear.L", x=twitch(0.55, 0.63, D(-28)), y=twitch(0.55, 0.63, D(10)))
     P.rot("ear.R", x=twitch(0.20, 0.25, D(12)), y=D(-4) * math.sin(tau * p))
-    for s, nm in ((1, "L"), (-1, "R")):
-        P.rot(f"upperarm.{nm}", x=D(2) * math.sin(tau * p + s), y=s * D(2))
-        P.rot(f"forearm.{nm}", x=D(-4))
+    P.rot("upperarm.L", x=D(2) * math.sin(tau * p + 1), y=D(2))
+    P.rot("forearm.L", x=D(-4))
+    for nm in ("L", "R"):
         P.rot(f"thigh.{nm}", x=0.0)
         P.rot(f"shin.{nm}", x=0.0)
+    # cuchillo en alto, como en la referencia: codo abierto, antebrazo arriba y la hoja vertical
+    knife_arm(P, ux=-10 + 1.5 * math.sin(tau * p - 1), uy=30, pitch=6 + 2 * math.sin(tau * p + 1),
+              side=1.5 * math.sin(tau * p))
 
 
 def pose_gait(P, f, n, run):
@@ -473,11 +542,12 @@ def pose_gait(P, f, n, run):
         P.rot(f"thigh.{nm}", x=-a - (D(10) if run else 0), y=s * D(2))
         P.rot(f"shin.{nm}", x=k)
         drops.append(leg_drop(a + (D(10) if run else 0), k))
-        # brazos opuestos a las piernas; al correr, agitados y abiertos
-        arm = -a * (1.5 if run else 0.9)
-        P.rot(f"upperarm.{nm}", x=arm - (D(25) if run else 0),
-              y=s * (D(14) + D(10) * math.sin(tau * q * 2) if run else D(3)))
-        P.rot(f"forearm.{nm}", x=-(D(55) if run else D(6)) + (D(20) * math.sin(tau * q) if run else 0))
+        if nm == "L":
+            # brazo izquierdo opuesto a las piernas; al correr, agitado y abierto (como antes)
+            arm = -a * (1.5 if run else 0.9)
+            P.rot("upperarm.L", x=arm - (D(25) if run else 0),
+                  y=(D(14) + D(10) * math.sin(tau * q * 2) if run else D(3)))
+            P.rot("forearm.L", x=-(D(55) if run else D(6)) + (D(20) * math.sin(tau * q) if run else 0))
     # caderas: el pie más bajo toca el suelo; al correr hay fase aérea
     bounce = max(drops) - 2 * LEG_LEN
     if run:
@@ -498,37 +568,92 @@ def pose_gait(P, f, n, run):
               y=D(7) * ease_snap(math.sin(tau * p + 0.4), 0.4))
         P.rot("ear.L", x=D(5) * math.sin(tau * p * 2 + 1.2))
         P.rot("ear.R", x=D(5) * math.sin(tau * p * 2 + 1.7))
+    # brazo derecho: no se balancea; cuchillo en alto (al correr, adelantado) con un leve vaivén
+    if run:
+        knife_arm(P, ux=-48 + 5 * math.sin(tau * p * 2), uy=18, pitch=38 + 7 * math.sin(tau * p * 2 + 0.6),
+                  side=-4 + 3 * math.sin(tau * p))
+    else:
+        knife_arm(P, ux=-14 + 4 * math.sin(tau * p), uy=28, pitch=8 + 5 * math.sin(tau * p + 0.5),
+                  side=2 * math.sin(tau * p * 2))
+
+
+def _keyed(keys, f, eases=None):
+    """Interpola diccionarios de valores entre claves (f, dict); eases[i] = curva del tramo i."""
+    for i, ((f0, a), (f1, b)) in enumerate(zip(keys[:-1], keys[1:])):
+        if f0 <= f <= f1:
+            t = (f - f0) / (f1 - f0)
+            ease = (eases or {}).get(i, "smooth")
+            t = t * t if ease == "in" else t * t * (3 - 2 * t)
+            return {k: a[k] + (b[k] - a[k]) * t for k in a}
+    return dict(keys[-1][1])
+
+
+ATTACK_HIT = 15  # fotograma del golpe (0,5 s): el juego da ese tiempo al jugador para reaccionar
 
 
 def pose_attack(P, f, n):
-    # claves: 0 reposo, 7 carga (atrás, brazos arriba), 12 golpe (abalanza), 16 sostiene, 24 recupera
+    # claves: 0 como idle, 9 carga (cuchillo atrás sobre la cabeza), 15 GOLPE (hoja en su punto más bajo y
+    # adelantado), 18 sostiene (ya sube un poco), 24 recupera. ru*/pt = brazo derecho y hoja.
     keys = [
-        (0, dict(sp=0, ch=0, nk=0, hd=0, ua=0, fa=-4, hz=0, th=0, sh=0, ear=0)),
-        (7, dict(sp=-10, ch=-12, nk=-6, hd=-14, ua=-150, fa=-25, hz=-0.03, th=-8, sh=12, ear=-20)),
-        (12, dict(sp=14, ch=16, nk=6, hd=-14, ua=-105, fa=-8, hz=-0.08, th=-24, sh=36, ear=25)),
-        (16, dict(sp=16, ch=18, nk=8, hd=-12, ua=-95, fa=-5, hz=-0.09, th=-26, sh=38, ear=18)),
-        (24, dict(sp=0, ch=0, nk=0, hd=0, ua=0, fa=-4, hz=0, th=0, sh=0, ear=0)),
+        (0, dict(sp=0, ch=0, nk=0, hd=0, ua=0, fa=-4, hz=0, hy=0, th=0, sh=0, ear=0, rux=-10, ruy=30, pt=6)),
+        (9, dict(sp=-10, ch=-12, nk=-6, hd=-14, ua=-150, fa=-25, hz=-0.03, hy=0.04, th=-8, sh=12, ear=-20,
+                 rux=-165, ruy=12, pt=-55)),
+        (ATTACK_HIT, dict(sp=20, ch=22, nk=8, hd=-14, ua=-105, fa=-8, hz=-0.10, hy=-0.16, th=-30, sh=40, ear=25,
+                          rux=-84, ruy=6, pt=118)),
+        (18, dict(sp=13, ch=14, nk=6, hd=-12, ua=-98, fa=-6, hz=-0.08, hy=-0.04, th=-24, sh=34, ear=18,
+                  rux=-66, ruy=12, pt=96)),
+        (24, dict(sp=0, ch=0, nk=0, hd=0, ua=0, fa=-4, hz=0, hy=0, th=0, sh=0, ear=0, rux=-10, ruy=30, pt=6)),
     ]
-    for (f0, a), (f1, b) in zip(keys[:-1], keys[1:]):
-        if f0 <= f <= f1:
-            t = (f - f0) / (f1 - f0)
-            t = t * t * (3 - 2 * t)
-            v = {k: a[k] + (b[k] - a[k]) * t for k in a}
-            break
-    P.loc("hips", z=v["hz"])
+    v = _keyed(keys, f, eases={1: "in"})  # la puñalada acelera hasta el golpe
+    P.loc("hips", z=v["hz"], y=v["hy"])   # se abalanza un poco (vuelve al sitio al final)
     P.rot("spine", x=D(v["sp"]))
     P.rot("chest", x=D(v["ch"]))
     P.rot("neck", x=D(v["nk"]))
     P.rot("head", x=D(v["hd"]), y=D(12) * (v["sp"] / 16))
-    for s, nm in ((1, "L"), (-1, "R")):
-        P.rot(f"upperarm.{nm}", x=D(v["ua"]) * (1 if s > 0 else 0.92), y=s * D(abs(v["ua"]) * 0.12))
-        P.rot(f"forearm.{nm}", x=D(v["fa"]))
+    P.rot("upperarm.L", x=D(v["ua"]), y=D(abs(v["ua"]) * 0.12))
+    P.rot("forearm.L", x=D(v["fa"]))
+    for nm in ("L", "R"):
         P.rot(f"ear.{nm}", x=D(v["ear"]))
     # zancada: pierna izq. adelante, dcha. atrás
     P.rot("thigh.L", x=D(v["th"]))
     P.rot("shin.L", x=D(v["sh"]))
     P.rot("thigh.R", x=D(-v["th"] * 0.6))
     P.rot("shin.R", x=D(v["sh"] * 0.4))
+    knife_arm(P, ux=v["rux"], uy=v["ruy"], pitch=v["pt"])
+
+
+def pose_stun(P, f, n):
+    """Herido en el suelo: de rodillas sentado sobre los talones, encogido hacia delante, cabeza gacha,
+    temblor leve; el cuchillo sigue en la mano, caído con la punta hacia el suelo."""
+    p = f / n
+    tau = 2 * math.pi
+    breath = math.sin(tau * p)                     # respiración entrecortada (1 ciclo)
+    shiver = math.sin(tau * p * 9) * 0.6 + math.sin(tau * p * 13 + 1.3) * 0.4   # temblor (frecuencias enteras)
+    P.loc("hips", z=0.165 - BONES["hips"][0][2] + 0.008 * breath, y=0.12)
+    hip = 5.0
+    P.rot("hips", x=D(hip))
+    for s, nm in ((1, "L"), (-1, "R")):
+        P.rot(f"thigh.{nm}", x=D(-80 - hip), y=D(-s * 5))    # muslos casi horizontales hacia delante
+        P.rot(f"shin.{nm}", x=D(170))                        # espinillas plegadas hacia atrás, en el suelo
+    P.rot("spine", x=D(STUN_SPINE + 2 * breath), y=D(-6) + D(0.6) * shiver)
+    P.rot("chest", x=D(STUN_CHEST + 3 * breath), y=D(-4), z=D(6))
+    # cabeza caída hacia delante y ladeada (se le ve la cara desde la cámara del juego)
+    P.rot("neck", x=D(STUN_NECK), y=D(-10) + D(1.0) * shiver)
+    P.rot("head", x=D(STUN_HEAD + 1.5 * math.sin(tau * p + 0.8)), y=D(-STUN_HEAD_SIDE) + D(1.5) * shiver,
+          z=D(-8))
+    # orejas flojas, caídas a los lados
+    P.rot("ear.L", x=D(12 + 3 * breath), y=D(-78 + 2 * breath))
+    P.rot("ear.R", x=D(8 + 3 * breath), y=D(66 - 2 * breath))
+    lean = hip + STUN_SPINE + STUN_CHEST           # inclinación del pecho respecto al mundo
+    # brazo izquierdo flojo, la mano apoyada delante de la rodilla
+    P.rot("upperarm.L", x=D(-lean - 18 + 2 * breath), y=D(-6))
+    P.rot("forearm.L", x=D(-38) + D(1.2) * shiver)
+    # brazo derecho caído; el cuchillo cuelga de la mano con la punta hacia el suelo
+    knife_arm(P, ux=-lean - STUN_RARM + 1.5 * breath, uy=12, pitch=STUN_KNIFE + 1.2 * shiver, side=-10)
+
+
+STUN_SPINE, STUN_CHEST, STUN_NECK, STUN_HEAD, STUN_HEAD_SIDE = 14, 17, 6, 15, 18
+STUN_RARM, STUN_KNIFE = 30, 116
 
 
 def build_actions(rig):
@@ -537,7 +662,8 @@ def build_actions(rig):
     clips = [("idle", 90, lambda f, n: pose_idle(P, f, n)),
              ("walk", 30, lambda f, n: pose_gait(P, f, n, run=False)),   # zancada 0,7 m -> 1,4 m/s
              ("run", 16, lambda f, n: pose_gait(P, f, n, run=True)),     # ciclo 2,67 m en 0,53 s -> 5 m/s
-             ("attack", 24, lambda f, n: pose_attack(P, f, n))]          # 0,8 s
+             ("attack", 24, lambda f, n: pose_attack(P, f, n)),          # 0,8 s, golpe en el 15
+             ("stun", 60, lambda f, n: pose_stun(P, f, n))]              # 2 s, cíclica
     acts = []
     for name, n, fn in clips:
         act = bpy.data.actions.new(name)
@@ -572,12 +698,34 @@ def iter_fcurves(act):
                 yield from cb.fcurves
 
 
+# ================================================================ cuchillo
+def attach_knife(ob, mat, im):
+    """Une el cuchillo (build_cuchillo.py, escala KNIFE_SCALE) a la malla del conejo, empuñado en el extremo
+    del antebrazo derecho en reposo, con peso 1 en forearm.R. Mango y guarda usan M_conejo (negro del atlas);
+    la hoja, M_cuchillo (metálica, misma imagen)."""
+    kme = kn.make_knife_mesh("cuchillo_conejo", KNIFE_SCALE, KNIFE_UV)
+    m = Matrix((KNIFE_E0, KNIFE_K0.cross(KNIFE_E0), KNIFE_K0)).transposed().to_4x4()
+    m.translation = KNIFE_GRIP
+    kme.transform(m)
+    kme.materials.append(mat)
+    kme.materials.append(kn.blade_material(im))
+    kob = bpy.data.objects.new("cuchillo_conejo", kme)
+    bpy.context.scene.collection.objects.link(kob)
+    vg = kob.vertex_groups.new(name="forearm.R")
+    vg.add(list(range(len(kme.vertices))), 1.0, "REPLACE")
+    with bpy.context.temp_override(active_object=ob, object=ob, selected_objects=[ob, kob],
+                                   selected_editable_objects=[ob, kob]):
+        bpy.ops.object.join()
+    return ob
+
+
 # ================================================================ main
 def main():
     opt = args()
     seed = int(opt["seed"])
     rng = random.Random(seed)
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.preferences.filepaths.save_version = 0  # sin .blend1
     sc = bpy.context.scene
     sc.unit_settings.system, sc.unit_settings.scale_length = "METRIC", 1.0
     sc.render.fps = FPS
@@ -591,7 +739,10 @@ def main():
     sc.collection.objects.link(ob)
     for g in BONES:
         ob.vertex_groups.new(name=g)
-    me.materials.append(make_material(make_texture(seed)))
+    im = make_texture(seed)
+    mat = make_material(im)
+    me.materials.append(mat)
+    attach_knife(ob, mat, im)
 
     rig = build_rig()
     ob.parent = rig
@@ -604,6 +755,7 @@ def main():
     bpy.ops.wm.save_as_mainfile(filepath=opt["blend"])
     tris = sum(len(p.vertices) - 2 for p in me.polygons)
     print("@@BUILD@@", dict(tris=tris, verts=len(me.vertices), bones=len(rig.data.bones),
+                            materials=[m.name for m in me.materials],
                             actions=[(a.name, a.frame_range[:]) for a in acts],
                             dims=tuple(round(d, 3) for d in ob.dimensions), blend=opt["blend"]))
 

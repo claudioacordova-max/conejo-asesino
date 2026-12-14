@@ -15,6 +15,7 @@ import {
   type CreatureName,
 } from '../game/senses'
 import { isLive, useGame } from '../game/store'
+import { lightenSteel } from './knife'
 
 // Creatures modelled in Blender (art-source/<name>/build_<name>.py). Each waits in its room, then hunts the player
 // through the building along the grid path (game/chase.ts). Touching the player ends the run.
@@ -73,6 +74,7 @@ export default function Creature({ name }: { name: CreatureName }) {
       // Skinned bounds are computed at rest; disable culling so animated poses never pop out.
       if ((o as Mesh).isMesh) o.frustumCulled = false
     })
+    lightenSteel(scene) // the rabbit's knife
   }, [scene])
 
   useEffect(() => {

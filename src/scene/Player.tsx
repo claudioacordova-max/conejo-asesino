@@ -8,7 +8,7 @@ import { Control } from '../game/input'
 import { HIDE_SPOTS, KEY_SPOTS, START, cameraBlocked, collideCircle, hasEntered, isOutside } from '../game/level'
 import { nearestHideSpot, playerPosition, watchers } from '../game/senses'
 import { entranceClosed, isLive, useGame } from '../game/store'
-import { makeKnife } from './knife'
+import { useKnife } from './knife'
 
 // Security guard (Blender model, art-source/guardia/build_guardia.py) with a third-person camera that orbits it.
 // Movement is camera-relative: pushing the joystick forward walks away from the camera.
@@ -217,7 +217,7 @@ function GuardModel() {
     }
   }, [scene, beam])
 
-  const knife = useMemo(makeKnife, [])
+  const knife = useKnife()
   useEffect(() => {
     const grip = scene.getObjectByName('cuchillo_mano') ?? scene.getObjectByName('hand.L')
     if (!grip) return

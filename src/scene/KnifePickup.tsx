@@ -1,9 +1,9 @@
 import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
-import { Group, Mesh, MeshStandardMaterial, type PointLight } from 'three'
+import { Group, type Mesh, type MeshStandardMaterial, type PointLight } from 'three'
 import { KEY_SPOTS } from '../game/level'
 import { useGame } from '../game/store'
-import { makeKnife } from './knife'
+import { useKnife } from './knife'
 
 // The knife the guard can find: on another of the KEY_SPOTS tables (drawn every run, never the key's). Like the key,
 // it turns slowly above the table with a faint cold glow so it reads in the dark, and disappears once taken.
@@ -11,21 +11,22 @@ export default function KnifePickup() {
   const holder = useRef<Group>(null)
   const glow = useRef<PointLight>(null)
   const spot = KEY_SPOTS[useGame((s) => s.knifeSpot)]
+  const base = useKnife()
   const knife = useMemo(() => {
-    const k = makeKnife()
-    k.scale.setScalar(2.4) // larger than in the hand, so it reads from the camera
+    const k = base
+    k.scale.setScalar(1.8) // larger than in the hand, so it reads from the camera
     // Its own materials with a faint glow (the knife in the hand stays plain).
     k.traverse((o) => {
       const m = o as Mesh
       if (!m.isMesh) return
-      const mat = (m.material as MeshStandardMaterial).clone()
+      const mat = m.material as MeshStandardMaterial
       mat.emissive.set(mat.metalness > 0.5 ? '#6f8299' : '#2a2a2a')
       mat.emissiveIntensity = 0.7
       m.material = mat
     })
     k.rotation.z = Math.PI / 2 // lying flat-ish, blade sideways
     return k
-  }, [])
+  }, [base])
 
   useFrame(({ clock }) => {
     const taken = useGame.getState().hasKnife
