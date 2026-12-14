@@ -312,6 +312,9 @@ function GuardModel() {
 
   const flashlight = useMemo(() => {
     const light = new SpotLight('#fff1d6', BEAM_INTENSITY, 16, 0.42, 0.55, 1.4)
+    // A SpotLight starts at (0, 1, 0) (Object3D.DEFAULT_UP): put it at the bone (the flashlight's lens) and the target
+    // ahead along +Y. With both at (0, 1, 0) the beam had no direction and lit almost nothing.
+    light.position.set(0, 0, 0)
     const aim = new Object3D()
     aim.position.set(0, 1, 0)
     light.target = aim
