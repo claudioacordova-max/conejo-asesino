@@ -47,11 +47,17 @@ const PACE_CLIP = { quieto: 'idle', sigilo: 'sneak', caminar: 'walk', correr: 'r
 // beyond it the arm stays at the limit, and a standing guard turns to follow.
 const BEAM_YAW_LIMIT = 0.95 // rad, about 55°
 const BODY_FOLLOW_RATE = 7
-const BEAM_PITCH_GAIN = 0.9 // beam pitch per camera pitch: looking down more points the beam lower
+const BEAM_PITCH_GAIN = 0.5 // beam pitch per camera pitch: looking down more points the beam lower (gently, so it reaches far)
 const BEAM_PITCH_MIN = -0.7 // rad, at most about 40° down
 const BEAM_PITCH_MAX = 0.1
 const BEAM_SMOOTH = 10 // 1/s: the beam eases to the camera's view, so it never trembles
-const BEAM_INTENSITY = 14
+// The beam (designer: the flashlight has to be useful): reaches 8–10 m down a dark corridor, wide enough to see doors
+// and walls at the sides while running. Off, the building stays very dark, so switching it off is a real cost.
+const BEAM_INTENSITY = 45
+const BEAM_DISTANCE = 22 // m
+const BEAM_ANGLE = 0.56 // rad, ~32° half-angle
+const BEAM_PENUMBRA = 0.6
+const BEAM_DECAY = 1.1
 // Faint fill light over the guard: with the flashlight off it drops low, so «you can hardly see» (GAME.md) while
 // nearby walls and doors still read, very dark, in the ambient light. Only the intensity changes (no recompiles).
 const FILL_ON = 2.6
@@ -76,7 +82,7 @@ const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const beamGoalYaw = () => look.yaw + Math.PI
 /** The beam's pitch for the camera's pitch: the camera looks down at the guard, the beam a little less. */
 const beamGoalPitch = () =>
-  Math.min(BEAM_PITCH_MAX, Math.max(BEAM_PITCH_MIN, -(look.pitch - PITCH_MIN) * BEAM_PITCH_GAIN - 0.05))
+  Math.min(BEAM_PITCH_MAX, Math.max(BEAM_PITCH_MIN, -(look.pitch - PITCH_MIN) * BEAM_PITCH_GAIN - 0.04))
 
 const UP = new Vector3(0, 1, 0)
 const NO_TURN = new Quaternion()
@@ -311,7 +317,7 @@ function GuardModel() {
   }, [scene])
 
   const flashlight = useMemo(() => {
-    const light = new SpotLight('#fff1d6', BEAM_INTENSITY, 16, 0.42, 0.55, 1.4)
+    const light = new SpotLight('#fff1d6', BEAM_INTENSITY, BEAM_DISTANCE, BEAM_ANGLE, BEAM_PENUMBRA, BEAM_DECAY)
     // A SpotLight starts at (0, 1, 0) (Object3D.DEFAULT_UP): put it at the bone (the flashlight's lens) and the target
     // ahead along +Y. With both at (0, 1, 0) the beam had no direction and lit almost nothing.
     light.position.set(0, 0, 0)

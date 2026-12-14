@@ -1,6 +1,6 @@
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useRef } from 'react'
-import type { DirectionalLight, HemisphereLight } from 'three'
+import type { DirectionalLight, Fog, HemisphereLight } from 'three'
 import { useGame } from '../game/store'
 import Lamps from './Lamps'
 import Level from './Level'
@@ -11,13 +11,25 @@ import Level from './Level'
 export const FOG_COLOR = '#08080a'
 const MOON = 0.9
 const AMBIENT = { street: 0.9, inside: 0.45 }
+// The haze starts further out with the flashlight on, so the beam reaches down a corridor; off, it closes in.
+const FOG_NEAR = { on: 7, off: 3 }
+const FOG_FAR = { on: 30, off: 26 }
 
 function Ambient() {
   const moon = useRef<DirectionalLight>(null)
   const sky = useRef<HemisphereLight>(null)
+  const scene = useThree((s) => s.scene)
   useFrame((_, delta) => {
-    const street = useGame.getState().phase === 'street'
+    const state = useGame.getState()
+    const street = state.phase === 'street'
     const k = Math.min(1, delta * 2)
+    // Changing fog numbers needs no shader recompile.
+    const fog = scene.fog as Fog | null
+    if (fog) {
+      const on = state.flashlightOn && state.battery > 0
+      fog.near += ((on ? FOG_NEAR.on : FOG_NEAR.off) - fog.near) * Math.min(1, delta * 3)
+      fog.far += ((on ? FOG_FAR.on : FOG_FAR.off) - fog.far) * Math.min(1, delta * 3)
+    }
     if (moon.current) moon.current.intensity += ((street ? MOON : 0) - moon.current.intensity) * k
     if (sky.current) sky.current.intensity += ((street ? AMBIENT.street : AMBIENT.inside) - sky.current.intensity) * k
   })

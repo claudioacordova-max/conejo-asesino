@@ -17,7 +17,7 @@ export const LIGHT = {
   darkSneak: 2.75, // m: dark, flashlight off, sneaking (agent, provisional: between moving and still)
   darkStill: 2, // m: dark, flashlight off, standing still (diseñador)
   beamReach: 10, // m: how far the beam lights a spot the creatures notice
-  beamSpread: 0.28, // rad: side samples either side of the beam's centre (the spotlight's cone is 0.42)
+  beamSpread: 0.36, // rad: side samples either side of the beam's centre (the spotlight's cone is 0.56)
   beamNotice: 0.4, // s a creature must watch a lit spot before it grows suspicious
   beamHeight: 1.25, // m: the flashlight's height, for where the beam meets the floor
   spotLitAbove: 0.6, // a beam spot in a zone already this lit is not noticed
