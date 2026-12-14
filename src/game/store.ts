@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { resetCombat } from './combat'
 import { resetControls } from './controls'
 import { KEY_SPOTS } from './level'
 
@@ -20,6 +21,11 @@ type GameState = {
   outcome: Outcome
   caughtBy: string | null
   keySpot: number // index in KEY_SPOTS, drawn at the start of every run
+  knifeSpot: number // another index in KEY_SPOTS: where the knife lies this run
+  hasKnife: boolean
+  stabAt: number // elapsed time the last stab started (drives the guard animation)
+  stabHit: boolean | null // result of the last stab, once resolved
+  stabCooldownUntil: number // elapsed time when the attack button is ready again
   hiddenIn: number | null // index in HIDE_SPOTS while hidden
   seenBy: string[] // creatures that saw the guard get into the current hiding place
   unhiddenAt: number // elapsed time when the guard last came out
@@ -32,6 +38,9 @@ type GameState = {
   start: () => void
   enterBuilding: () => void
   pickKey: () => void
+  pickKnife: () => void
+  setStab: (at: number) => void
+  setStabResult: (hit: boolean, cooldownUntil: number) => void
   win: () => void
   caught: (by: string) => void
   togglePause: () => void
@@ -53,8 +62,17 @@ const freshRun = {
   revealedSpot: null,
   nearSpot: null,
   spotted: false,
+  hasKnife: false,
+  stabAt: -Infinity,
+  stabHit: null as boolean | null,
+  stabCooldownUntil: 0,
 }
-const drawKeySpot = () => Math.floor(Math.random() * KEY_SPOTS.length)
+/** Key and knife on two different tables, drawn anew every run. */
+function drawSpots() {
+  const keySpot = Math.floor(Math.random() * KEY_SPOTS.length)
+  const knifeSpot = (keySpot + 1 + Math.floor(Math.random() * (KEY_SPOTS.length - 1))) % KEY_SPOTS.length
+  return { keySpot, knifeSpot }
+}
 let caughtTimer: ReturnType<typeof setTimeout> | undefined
 
 /** The main door blocks the way once the player is inside, until they hold the key. */
@@ -72,14 +90,19 @@ export const useGame = create<GameState>()((set, get) => ({
   screen: 'title',
   run: 0,
   keySpot: 0,
+  knifeSpot: 1,
   ...freshRun,
   start: () => {
     clearTimeout(caughtTimer)
     resetControls()
-    set((s) => ({ screen: 'playing', ...freshRun, keySpot: drawKeySpot(), run: s.run + 1 }))
+    resetCombat()
+    set((s) => ({ screen: 'playing', ...freshRun, ...drawSpots(), run: s.run + 1 }))
   },
   enterBuilding: () => set((s) => (isLive(s) && s.phase === 'street' ? { phase: 'inside' } : {})),
   pickKey: () => set((s) => (isLive(s) && !s.hasKey ? { hasKey: true } : {})),
+  pickKnife: () => set((s) => (isLive(s) && !s.hasKnife ? { hasKnife: true } : {})),
+  setStab: (at) => set({ stabAt: at, stabHit: null }),
+  setStabResult: (hit, cooldownUntil) => set({ stabHit: hit, stabCooldownUntil: cooldownUntil }),
   win: () => set((s) => (isLive(s) && s.hasKey ? { outcome: 'won', screen: 'gameover' } : {})),
   caught: (by) => {
     if (!isLive(get())) return

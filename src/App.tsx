@@ -9,6 +9,7 @@ import Player from './scene/Player'
 import Creature from './scene/Creature'
 import Furniture from './scene/Furniture'
 import KeyPickup from './scene/KeyPickup'
+import KnifePickup from './scene/KnifePickup'
 import World from './scene/World'
 import GameUi from './ui/GameUi'
 
@@ -21,6 +22,7 @@ export default function App() {
         <World />
         <Player />
         <KeyPickup />
+        <KnifePickup />
         <Suspense fallback={null}>
           <Furniture />
         </Suspense>

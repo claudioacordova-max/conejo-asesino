@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Group, LoopOnce, type AnimationAction, type Mesh } from 'three'
 import { randomWalkable, stepToward } from '../game/chase'
+import { ATTACK_HIT_TIME, ATTACK_REACH, ATTACK_START, isStunned } from '../game/combat'
 import { HIDE_SPOTS, cellCenter, lineOfSight, type HideKind, type Point } from '../game/level'
 import {
   CHECK_RADIUS,
@@ -23,9 +24,12 @@ import { isLive, useGame } from '../game/store'
 //   reveal  saw the guard hide, or found its kind of hiding place: goes there and pulls the guard out
 //   search  lost the guard: runs to the hiding place's entry, then walks around it for SEARCH_TIME
 //   roam    walks from one random cell to another until the guard comes out
+// Two more, from the knife combat (game/combat.ts):
+//   hunt, winding up: close to the guard it stops and swings; the blow lands ATTACK_HIT_TIME later if still in reach
+//   stun    stabbed by the guard: down and wounded for STUN_TIME, then it hunts again
 export type { CreatureName }
-type Mode = 'sleep' | 'hunt' | 'reveal' | 'search' | 'roam'
-type Brain = { mode: Mode; goal: Point | null; searchUntil: number | null; centre: Point | null }
+type Mode = 'sleep' | 'hunt' | 'reveal' | 'search' | 'roam' | 'stun'
+type Brain = { mode: Mode; goal: Point | null; searchUntil: number | null; centre: Point | null; windupAt: number | null }
 
 type Config = {
   spawn: Point
@@ -41,7 +45,6 @@ export const CREATURES: Record<CreatureName, Config> = {
 }
 
 const CLIP_RUN_SPEED = 5 // m/s the run clips were authored at
-const CATCH_DISTANCE = 0.85 // m between the creature and the player
 const TURN_RATE = 8
 const SEPARATION = 1.1 // m: creatures push apart so they do not merge into one
 const WALK_SPEED = 1.5 // m/s while searching or roaming
@@ -84,7 +87,7 @@ export default function Creature({ name }: { name: CreatureName }) {
     root.current?.position.set(cfg.spawn.x, 0, cfg.spawn.z)
     root.current?.rotation.set(0, Math.PI, 0)
     positions[name] = { x: cfg.spawn.x, z: cfg.spawn.z, awake: false }
-    brains[name] = { mode: 'sleep', goal: null, searchUntil: null, centre: null }
+    brains[name] = { mode: 'sleep', goal: null, searchUntil: null, centre: null, windupAt: null }
   }, [run, cfg, name])
 
   const play = (clip: string, timeScale = 1) => {
@@ -95,6 +98,16 @@ export default function Creature({ name }: { name: CreatureName }) {
     next.reset().fadeIn(0.2).play()
     current.current?.fadeOut(0.2)
     current.current = next
+  }
+
+  // The attack clip plays once from the start on every wind-up.
+  const swing = () => {
+    const attack = actions.attack
+    if (!attack) return
+    attack.timeScale = 1
+    attack.reset().fadeIn(0.1).play()
+    if (current.current !== attack) current.current?.fadeOut(0.1)
+    current.current = attack
   }
 
   useFrame((_, rawDelta) => {
@@ -115,6 +128,18 @@ export default function Creature({ name }: { name: CreatureName }) {
       play('idle')
       return
     }
+
+    // Stabbed: down and wounded, blind and harmless, until it recovers.
+    const now = state.elapsed
+    if (isStunned(name, now)) {
+      brain.mode = 'stun'
+      brain.windupAt = null
+      positions[name] = { x: p.x, z: p.z, awake: false }
+      if (actions.stun) play('stun')
+      else play('idle', 0.2)
+      return
+    }
+    if (brain.mode === 'stun') Object.assign(brain, { mode: 'hunt', goal: null, searchUntil: null })
 
     // Mode changes.
     const hiddenIn = state.hiddenIn
@@ -139,12 +164,25 @@ export default function Creature({ name }: { name: CreatureName }) {
     // Goal and speed for the mode.
     let goal: Point
     let speed = cfg.speed
+    if (brain.mode !== 'hunt') brain.windupAt = null
     if (brain.mode === 'hunt') {
       const dxp = playerPosition.x - p.x
       const dzp = playerPosition.z - p.z
-      if (dxp * dxp + dzp * dzp < CATCH_DISTANCE * CATCH_DISTANCE) {
+      const d = Math.hypot(dxp, dzp)
+      if (brain.windupAt !== null) {
+        // Winding up: stand, face the guard, and land the blow if they are still in reach.
         g.rotation.y = Math.atan2(dxp, dzp)
-        state.caught(name)
+        positions[name] = { x: p.x, z: p.z, awake: true }
+        if (now - brain.windupAt >= ATTACK_HIT_TIME) {
+          brain.windupAt = null
+          if (d < ATTACK_REACH) state.caught(name)
+        }
+        return
+      }
+      if (d < ATTACK_START) {
+        brain.windupAt = now
+        g.rotation.y = Math.atan2(dxp, dzp)
+        swing()
         return
       }
       goal = playerPosition

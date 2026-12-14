@@ -2,11 +2,13 @@ import { useAnimations, useGLTF, useKeyboardControls } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Group, LoopOnce, Object3D, SpotLight, Vector3, type AnimationAction, type Mesh } from 'three'
+import { guard, stabbing, updateStab } from '../game/combat'
 import { look, moveInput } from '../game/controls'
 import { Control } from '../game/input'
 import { HIDE_SPOTS, KEY_SPOTS, START, cameraBlocked, collideCircle, hasEntered, isOutside } from '../game/level'
 import { nearestHideSpot, playerPosition, watchers } from '../game/senses'
 import { entranceClosed, isLive, useGame } from '../game/store'
+import { makeKnife } from './knife'
 
 // Security guard (Blender model, art-source/guardia/build_guardia.py) with a third-person camera that orbits it.
 // Movement is camera-relative: pushing the joystick forward walks away from the camera.
@@ -22,7 +24,7 @@ const MODEL_URL = '/models/guardia.glb'
 const CLIP_WALK_SPEED = 1.4
 const CLIP_RUN_SPEED = 4
 const RUN_ABOVE = 2.4 // m/s: switch walk -> run
-const KEY_PICK_RADIUS = 1.3 // m from the key
+const KEY_PICK_RADIUS = 1.3 // m from the key or the knife
 // Hidden view: under a desk the eye is low, looking out from under the top; in a wardrobe it looks out through the
 // door's slats. The look drag turns the view at most this far either side of straight out.
 const HIDDEN_EYE = { escritorio: { y: 0.42, out: -0.08 }, armario: { y: 1.58, out: 0.06 } }
@@ -107,8 +109,14 @@ export default function Player() {
         iy /= len
       }
 
-      motion.speed = len > 0.05 ? WALK_SPEED * Math.min(len, 1) : 0
-      if (len > 0.05) {
+      const now = state.elapsed
+      const striking = stabbing(now)
+      motion.speed = len > 0.05 && !striking ? WALK_SPEED * Math.min(len, 1) : 0
+      if (striking) {
+        // The stab commits: no walking, the body turns fast to where the stab aims (aim assist in combat.ts).
+        const diff = Math.atan2(Math.sin(guard.facing - player.rotation.y), Math.cos(guard.facing - player.rotation.y))
+        player.rotation.y += diff * Math.min(1, 30 * delta)
+      } else if (len > 0.05) {
         // Camera forward on the ground is (-sin yaw, -cos yaw); right is (cos yaw, -sin yaw).
         const s = Math.sin(look.yaw)
         const c = Math.cos(look.yaw)
@@ -119,12 +127,18 @@ export default function Player() {
         player.rotation.y += diff * Math.min(1, TURN_RATE * delta)
       }
 
+      if (!striking) guard.facing = player.rotation.y
+      updateStab(now)
+
       // Walls, props and (once inside) the closed main door.
       collideCircle(player.position, PLAYER_RADIUS, closed)
       if (state.phase === 'street' && hasEntered(player.position, PLAYER_RADIUS)) state.enterBuilding()
       const key = KEY_SPOTS[state.keySpot]
       if (!state.hasKey && Math.hypot(player.position.x - key.x, player.position.z - key.z) < KEY_PICK_RADIUS)
         state.pickKey()
+      const knife = KEY_SPOTS[state.knifeSpot]
+      if (!state.hasKnife && Math.hypot(player.position.x - knife.x, player.position.z - knife.z) < KEY_PICK_RADIUS)
+        state.pickKnife()
       const near = state.phase === 'inside' ? nearestHideSpot() : null
       state.setNear(near, near !== null && watchers().length > 0)
       if (state.hasKey && isOutside(player.position)) state.win()
@@ -166,7 +180,8 @@ export default function Player() {
 }
 
 // The rigged guard: picks idle / walk / run from the ground speed and carries a flashlight beam on the
-// `linterna_luz` bone (its local +Y is the beam direction).
+// `linterna_luz` bone (its local +Y is the beam direction). With the knife: the knife hangs from `cuchillo_mano`
+// (left hand) and the attack button plays `stab`.
 function GuardModel() {
   const root = useRef<Group>(null)
   const { scene, animations } = useGLTF(MODEL_URL)
@@ -202,9 +217,47 @@ function GuardModel() {
     }
   }, [scene, beam])
 
+  const knife = useMemo(makeKnife, [])
+  useEffect(() => {
+    const grip = scene.getObjectByName('cuchillo_mano') ?? scene.getObjectByName('hand.L')
+    if (!grip) return
+    grip.add(knife)
+    return () => {
+      grip.remove(knife)
+    }
+  }, [scene, knife])
+
+  const lastStab = useRef(-Infinity)
+  useEffect(() => {
+    const stab = actions.stab
+    if (!stab) return
+    stab.setLoop(LoopOnce, 1)
+    stab.clampWhenFinished = true
+  }, [actions])
+
   useFrame(() => {
-    const caught = useGame.getState().outcome === 'caught'
-    const name = caught ? 'caught' : motion.speed > RUN_ABOVE ? 'run' : motion.speed > 0 ? 'walk' : 'idle'
+    const state = useGame.getState()
+    knife.visible = state.hasKnife && motion.showBody
+    const caught = state.outcome === 'caught'
+    // A new stab restarts the clip even if the previous one is still the current action.
+    if (state.stabAt !== lastStab.current && actions.stab) {
+      lastStab.current = state.stabAt
+      if (state.stabAt > -Infinity) {
+        actions.stab.reset().fadeIn(0.05).play()
+        if (current.current !== actions.stab) current.current?.fadeOut(0.05)
+        current.current = actions.stab
+      }
+    }
+    const striking = stabbing(state.elapsed) && actions.stab
+    const name = caught
+      ? 'caught'
+      : striking
+        ? 'stab'
+        : motion.speed > RUN_ABOVE
+          ? 'run'
+          : motion.speed > 0
+            ? 'walk'
+            : 'idle'
     const next = actions[name]
     if (next && next !== current.current) {
       if (caught) {

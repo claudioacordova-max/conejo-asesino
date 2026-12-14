@@ -401,6 +401,73 @@ html[data-target^='mobile'] body {
   white-space: nowrap;
 }
 
+/* With the knife, the attack button takes the thumb's spot and the hide button steps left. */
+.hud-action-shifted {
+  right: calc(156 * var(--ui-px));
+}
+
+.hud-attack {
+  position: absolute;
+  right: calc(48 * var(--ui-px));
+  bottom: calc(40 * var(--ui-px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  pointer-events: auto;
+  animation: action-in 200ms ease-out;
+}
+
+.hud-attack .ui-button {
+  position: relative;
+  flex-direction: column;
+  gap: calc(2 * var(--ui-px));
+  width: calc(96 * var(--ui-px));
+  height: calc(96 * var(--ui-px));
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
+  border: calc(2 * var(--ui-px)) solid #d7dde4;
+  background: rgb(60 14 22 / 0.82);
+  color: #f2f4f7;
+  font-size: 0.82em;
+  touch-action: none;
+}
+
+.hud-attack .ui-button .icon {
+  width: 1.9em;
+  height: 1.9em;
+}
+
+/* Recharging after a miss: a dark sweep over the part still to recharge. */
+.hud-attack .ui-button.is-cooling {
+  opacity: 1;
+  color: rgb(242 244 247 / 0.5);
+  border-color: rgb(255 255 255 / 0.25);
+  background:
+    conic-gradient(rgb(0 0 0 / 0.6) var(--cool), transparent 0),
+    rgb(40 30 34 / 0.82);
+}
+
+.hud-attack-hit {
+  color: #ffe08a;
+  animation: action-in 200ms ease-out;
+}
+
+.hud-items {
+  display: flex;
+  gap: calc(6 * var(--ui-px));
+  padding: calc(6 * var(--ui-px));
+  border-radius: calc(10 * var(--ui-px));
+  background: rgb(20 18 20 / 0.6);
+  color: #d7dde4;
+}
+
+.hud-items .icon {
+  width: calc(22 * var(--ui-px));
+  height: calc(22 * var(--ui-px));
+}
+
 @keyframes action-in {
   from {
     opacity: 0;

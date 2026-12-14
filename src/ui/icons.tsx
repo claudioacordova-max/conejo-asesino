@@ -44,3 +44,14 @@ export function ExitIcon() {
     </svg>
   )
 }
+
+/** The knife: blade with a curved edge, crossguard and handle, pointing up-right. */
+export function KnifeIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M6.6 9.4 13.6 2.4c.4 2.6-1.4 5.6-5 8.4Z" fill="currentColor" />
+      <path d="M4.6 8.6l2.8 2.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M5.9 10.1 2.4 13.6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+    </svg>
+  )
+}
