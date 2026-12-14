@@ -59,6 +59,17 @@ export function stepToward(from: Point, goal: Point): Point | null {
   return best
 }
 
+/**
+ * Grid steps (4-neighbour BFS over walkable cells) from `from` to `to`, using the cached field of the `to` cell.
+ * Infinity when there is no way. Several creatures asking about the same target share one field.
+ */
+export function pathCells(from: Point, to: Point): number {
+  const g = worldToCell(to.x, to.z)
+  const c = worldToCell(from.x, from.z)
+  if (c.col < 0 || c.col >= COLS || c.row < 0 || c.row >= ROWS) return UNREACHED
+  return fieldTo(g.col, g.row)[index(c.col, c.row)]
+}
+
 /** The way to the player. */
 export const chaseTarget = (from: Point, player: Point) => stepToward(from, player)
 

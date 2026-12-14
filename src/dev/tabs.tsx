@@ -1,0 +1,170 @@
+import { useState, type ReactNode } from 'react'
+import type { Point } from '../game/level'
+import { PARAMS, brains, guardNoise, type CreatureName } from '../game/perception'
+import { playerPosition } from '../game/senses'
+import { useGame } from '../game/store'
+import { CREATURES } from '../scene/Creature'
+import { MODE_COLOR, MODE_LABEL, clearLog, eventLog } from './devState'
+
+// Developer mode tabs. Each one reads the live game state when the panel redraws (a few times per second).
+// Later stages add their own tabs here (sound, light, coordination): push a DevTab onto DEV_TABS.
+export type DevTab = { id: string; label: string; render: () => ReactNode }
+
+const NAMES: CreatureName[] = ['conejo', 'gato', 'oso']
+const pt = (p: Point | null | undefined) => (p ? `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})` : '—')
+const now = () => useGame.getState().elapsed
+
+function CreaturesTab() {
+  return (
+    <div className="dev-creatures">
+      {NAMES.map((n) => {
+        const b = brains[n]
+        if (!b) return null
+        const heardAgo = b.heard ? now() - b.heard.at : Infinity
+        return (
+          <section key={n} className="dev-card">
+            <header>
+              <strong>{n}</strong>
+              <span className="dev-mode" style={{ color: MODE_COLOR[b.mode] }}>
+                {MODE_LABEL[b.mode]}
+              </span>
+            </header>
+            <div className="dev-meter" title="detección">
+              <span style={{ width: `${b.meter * 100}%`, background: MODE_COLOR[b.mode] }} />
+              <i style={{ left: `${PARAMS.suspectAt * 100}%` }} />
+            </div>
+            <dl>
+              <dt>detección</dt>
+              <dd>{Math.round(b.meter * 100)} %</dd>
+              <dt>te ve</dt>
+              <dd className={b.sees ? 'dev-yes' : ''}>{b.sees ? 'sí' : 'no'}</dd>
+              <dt>te oyó</dt>
+              <dd className={b.hearing ? 'dev-yes' : ''}>
+                {b.hearing ? 'ahora' : heardAgo < Infinity ? `hace ${heardAgo.toFixed(1)} s` : 'no'} {b.heard && pt(b.heard)}
+              </dd>
+              <dt>último punto</dt>
+              <dd>{pt(b.lastKnown)}</dd>
+              <dt>objetivo</dt>
+              <dd>{pt(b.goal)}</dd>
+              <dt>velocidad</dt>
+              <dd>{b.speed.toFixed(1)} m/s</dd>
+              <dt>alcance vista</dt>
+              <dd>{b.viewRange.toFixed(1)} m</dd>
+              <dt>posición</dt>
+              <dd>{pt(b)}</dd>
+            </dl>
+          </section>
+        )
+      })}
+      {NAMES.every((n) => !brains[n]) && <p className="dev-empty">Sin criaturas todavía.</p>}
+    </div>
+  )
+}
+
+function GuardTab() {
+  const s = useGame.getState()
+  return (
+    <dl>
+      <dt>ritmo</dt>
+      <dd>{guardNoise.pace}</dd>
+      <dt>radio de ruido</dt>
+      <dd>{guardNoise.radius} m</dd>
+      <dt>velocidad</dt>
+      <dd>{guardNoise.speed.toFixed(2)} m/s</dd>
+      <dt>escondido</dt>
+      <dd>{s.hiddenIn === null ? 'no' : `sí (${s.hiddenIn})`}</dd>
+      <dt>posición</dt>
+      <dd>{pt(playerPosition)}</dd>
+      <dt>tiempo</dt>
+      <dd>{s.elapsed.toFixed(1)} s</dd>
+    </dl>
+  )
+}
+
+const PARAM_LABELS: [keyof typeof PARAMS, string][] = [
+  ['viewRange', 'vista (m)'],
+  ['coneDeg', 'cono (°)'],
+  ['fillNear', 'detección de cerca (s)'],
+  ['fillFar', 'detección en el límite (s)'],
+  ['nearDist', '«de cerca» hasta (m)'],
+  ['drainTime', 'vaciado del medidor (s)'],
+  ['suspectAt', 'sospecha desde (0–1)'],
+  ['stealthMax', 'sigilo hasta (m/s)'],
+  ['walkMax', 'caminar hasta (m/s)'],
+  ['noiseStealth', 'ruido sigilo (m)'],
+  ['noiseWalk', 'ruido caminar (m)'],
+  ['noiseRun', 'ruido correr (m)'],
+  ['noiseWardrobe', 'ruido armario (m)'],
+  ['noiseDesk', 'ruido escritorio (m)'],
+  ['noiseStab', 'ruido estocada (m)'],
+  ['searchTime', 'búsqueda (s)'],
+  ['searchRadius', 'radio de búsqueda (celdas)'],
+  ['creatureWalk', 'criaturas caminando (m/s)'],
+  ['guardSpeed', 'guardia máx. (m/s)'],
+]
+
+function NumberField({ label, get, set }: { label: string; get: () => number; set: (v: number) => void }) {
+  const [text, setText] = useState(String(get()))
+  return (
+    <label className="dev-field">
+      <span>{label}</span>
+      <input
+        type="number"
+        step="any"
+        inputMode="decimal"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value)
+          const v = Number(e.target.value)
+          if (e.target.value !== '' && Number.isFinite(v)) set(v)
+        }}
+      />
+    </label>
+  )
+}
+
+function ParamsTab() {
+  return (
+    <div className="dev-params">
+      {PARAM_LABELS.map(([k, label]) => (
+        <NumberField key={k} label={label} get={() => PARAMS[k]} set={(v) => (PARAMS[k] = v)} />
+      ))}
+      {NAMES.map((n) => (
+        <NumberField
+          key={n}
+          label={`${n} cazando (m/s)`}
+          get={() => CREATURES[n].speed}
+          set={(v) => (CREATURES[n].speed = v)}
+        />
+      ))}
+    </div>
+  )
+}
+
+function LogTab() {
+  return (
+    <div className="dev-log">
+      <button type="button" className="dev-small" onClick={clearLog}>
+        Vaciar
+      </button>
+      <ol>
+        {eventLog
+          .slice()
+          .reverse()
+          .map((e, i) => (
+            <li key={eventLog.length - i}>
+              <time>{e.t.toFixed(1)} s</time> {e.text}
+            </li>
+          ))}
+      </ol>
+      {!eventLog.length && <p className="dev-empty">Sin eventos.</p>}
+    </div>
+  )
+}
+
+export const DEV_TABS: DevTab[] = [
+  { id: 'criaturas', label: 'Criaturas', render: () => <CreaturesTab /> },
+  { id: 'guardia', label: 'Guardia', render: () => <GuardTab /> },
+  { id: 'parametros', label: 'Parámetros', render: () => <ParamsTab /> },
+  { id: 'registro', label: 'Registro', render: () => <LogTab /> },
+]

@@ -14,7 +14,6 @@ export default function Hud() {
   const caught = useGame((s) => s.outcome === 'caught')
   const hiddenIn = useGame((s) => s.hiddenIn)
   const nearSpot = useGame((s) => s.nearSpot)
-  const spotted = useGame((s) => s.spotted)
   const hidden = hiddenIn !== null
   const armed = useGame((s) => s.hasKnife && s.phase === 'inside')
   const showAttack = armed && !hidden && !caught && !paused
@@ -43,8 +42,8 @@ export default function Hud() {
       )}
 
       {!caught && !paused && hideSpot && (
-        <div className={`hud-action${spotted && !hidden ? ' hud-action-warn' : ''}${showAttack ? ' hud-action-shifted' : ''}`}>
-          {spotted && !hidden && <span className="hud-action-note">Te están viendo</span>}
+        // No hint of whether a creature is watching (GAME.md, «Sin ayudas en pantalla»).
+        <div className={`hud-action${showAttack ? ' hud-action-shifted' : ''}`}>
           <button
             type="button"
             className="ui-button"

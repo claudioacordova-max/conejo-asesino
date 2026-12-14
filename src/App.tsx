@@ -1,6 +1,7 @@
 import { KeyboardControls } from '@react-three/drei'
 import { Canvas } from '@react-three/fiber'
-import { Suspense } from 'react'
+import { Suspense, lazy } from 'react'
+import { devEnabled } from './game/debug'
 import { keyMap, onControlChange } from './game/input'
 import { isMobileTarget } from './game/target'
 import FpsMeter, { fpsEnabled } from './scene/FpsMeter'
@@ -12,6 +13,10 @@ import KeyPickup from './scene/KeyPickup'
 import KnifePickup from './scene/KnifePickup'
 import World from './scene/World'
 import GameUi from './ui/GameUi'
+
+// Developer mode (?dev): its code is a separate chunk, loaded only when the flag is on.
+const DevPanel = lazy(() => import('./dev/DevPanel'))
+const DevScene = lazy(() => import('./dev/DevScene'))
 
 // Game shell: canvas with the UI overlay on top. Extend it; do not wrap it in a page layout.
 // Desktop: the game fills the viewport. Mobile targets: it fills a stage with a fixed short axis and a flexible long axis (shell.css).
@@ -33,8 +38,18 @@ export default function App() {
         </Suspense>
         <GameClock />
         {fpsEnabled && <FpsMeter />}
+        {devEnabled && (
+          <Suspense fallback={null}>
+            <DevScene />
+          </Suspense>
+        )}
       </Canvas>
       <GameUi />
+      {devEnabled && (
+        <Suspense fallback={null}>
+          <DevPanel />
+        </Suspense>
+      )}
     </div>
   )
 

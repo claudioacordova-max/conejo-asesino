@@ -6,13 +6,15 @@ import { guard, stabbing, updateStab } from '../game/combat'
 import { look, moveInput } from '../game/controls'
 import { Control } from '../game/input'
 import { HIDE_SPOTS, KEY_SPOTS, START, cameraBlocked, collideCircle, hasEntered, isOutside } from '../game/level'
-import { nearestHideSpot, playerPosition, watchers } from '../game/senses'
+import { devEnabled } from '../game/debug'
+import { PARAMS, updateGuardNoise } from '../game/perception'
+import { nearestHideSpot, playerPosition } from '../game/senses'
 import { entranceClosed, isLive, useGame } from '../game/store'
 import { useKnife } from './knife'
 
 // Security guard (Blender model, art-source/guardia/build_guardia.py) with a third-person camera that orbits it.
 // Movement is camera-relative: pushing the joystick forward walks away from the camera.
-const WALK_SPEED = 4 // m/s, provisional until the designer sets it in GAME.md
+// Top speed (m/s) is PARAMS.guardSpeed (game/perception.ts), live-tunable in the developer mode.
 export const PLAYER_RADIUS = 0.35
 const CAMERA_DISTANCE = 4.5
 const HIDE_BODY_BELOW = 1.0 // m: closer than this the camera is at the guard's head and the body is hidden
@@ -53,8 +55,8 @@ export default function Player() {
     playerPosition.z = START.z
     snapCamera.current = true
     wasHidden.current = null
-    // Dev only: lets the browser console move the guard when testing rooms.
-    if (import.meta.env.DEV) (window as unknown as { __guard?: unknown }).__guard = body.current
+    // Dev server or ?dev: lets the browser console move the guard when testing rooms.
+    if (import.meta.env.DEV || devEnabled) (window as unknown as { __guard?: unknown }).__guard = body.current
   }, [run])
 
   useFrame(({ camera }, rawDelta) => {
@@ -79,6 +81,7 @@ export default function Player() {
     }
     if (hidden !== null) {
       motion.speed = 0
+      updateGuardNoise(0)
       motion.showBody = false
       const spot = HIDE_SPOTS[hidden]
       const eye = HIDDEN_EYE[spot.kind]
@@ -111,7 +114,7 @@ export default function Player() {
 
       const now = state.elapsed
       const striking = stabbing(now)
-      motion.speed = len > 0.05 && !striking ? WALK_SPEED * Math.min(len, 1) : 0
+      motion.speed = len > 0.05 && !striking ? PARAMS.guardSpeed * Math.min(len, 1) : 0
       if (striking) {
         // The stab commits: no walking, the body turns fast to where the stab aims (aim assist in combat.ts).
         const diff = Math.atan2(Math.sin(guard.facing - player.rotation.y), Math.cos(guard.facing - player.rotation.y))
@@ -121,7 +124,7 @@ export default function Player() {
         const s = Math.sin(look.yaw)
         const c = Math.cos(look.yaw)
         dir.set(ix * c - iy * s, 0, -ix * s - iy * c)
-        player.position.addScaledVector(dir, WALK_SPEED * len * delta)
+        player.position.addScaledVector(dir, PARAMS.guardSpeed * len * delta)
         const facing = Math.atan2(dir.x, dir.z)
         const diff = Math.atan2(Math.sin(facing - player.rotation.y), Math.cos(facing - player.rotation.y))
         player.rotation.y += diff * Math.min(1, TURN_RATE * delta)
@@ -140,11 +143,12 @@ export default function Player() {
       if (!state.hasKnife && Math.hypot(player.position.x - knife.x, player.position.z - knife.z) < KEY_PICK_RADIUS)
         state.pickKnife()
       const near = state.phase === 'inside' ? nearestHideSpot() : null
-      state.setNear(near, near !== null && watchers().length > 0)
+      state.setNear(near)
       if (state.hasKey && isOutside(player.position)) state.win()
     }
     playerPosition.x = player.position.x
     playerPosition.z = player.position.z
+    updateGuardNoise(motion.speed) // footsteps the creatures may hear (game/perception.ts)
 
     // Third-person camera: orbit at (yaw, pitch); pulled in when a wall, the ceiling or a lintel is in the way.
     target.set(player.position.x, CAMERA_TARGET_HEIGHT, player.position.z)

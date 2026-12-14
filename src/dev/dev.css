@@ -1,0 +1,210 @@
+/* Developer mode (?dev). Debug tool, not player UI: compact, monospace numbers, sized in design pixels. It sits on the
+   left edge between the knife icon (top) and the joystick's resting place (bottom). */
+.dev-toggle,
+.dev-panel {
+  position: absolute;
+  left: var(--edge);
+  top: calc(58 * var(--ui-px));
+  z-index: 5;
+  pointer-events: auto;
+  font-family: var(--font-ui);
+  font-size: calc(10 * var(--ui-px));
+  color: #e5e7eb;
+}
+
+.dev-toggle {
+  min-width: calc(44 * var(--ui-px));
+  min-height: calc(28 * var(--ui-px));
+  border: 1px solid #38bdf8;
+  border-radius: calc(6 * var(--ui-px));
+  background: rgb(8 20 30 / 0.8);
+  color: #7dd3fc;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.dev-panel {
+  bottom: calc(150 * var(--ui-px));
+  width: calc(250 * var(--ui-px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgb(56 189 248 / 0.45);
+  border-radius: calc(6 * var(--ui-px));
+  background: rgb(6 10 16 / 0.86);
+  overflow: hidden;
+}
+
+.dev-panel button,
+.dev-panel input {
+  font: inherit;
+  color: inherit;
+}
+
+.dev-bar {
+  display: flex;
+  border-bottom: 1px solid rgb(56 189 248 / 0.25);
+}
+
+.dev-tabs {
+  display: flex;
+  flex: 1;
+  overflow-x: auto;
+}
+
+.dev-tabs button,
+.dev-close {
+  padding: calc(5 * var(--ui-px)) calc(6 * var(--ui-px));
+  border: 0;
+  background: none;
+  white-space: nowrap;
+  opacity: 0.7;
+}
+
+.dev-tabs button.is-active {
+  opacity: 1;
+  color: #7dd3fc;
+  box-shadow: inset 0 -2px #38bdf8;
+}
+
+.dev-close {
+  opacity: 1;
+  font-size: 1.4em;
+  line-height: 1;
+}
+
+.dev-draw {
+  display: flex;
+  gap: calc(10 * var(--ui-px));
+  padding: calc(3 * var(--ui-px)) calc(6 * var(--ui-px));
+  border-bottom: 1px solid rgb(56 189 248 / 0.15);
+}
+
+.dev-draw label {
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--ui-px));
+}
+
+.dev-draw input {
+  width: calc(12 * var(--ui-px));
+  height: calc(12 * var(--ui-px));
+  margin: 0;
+}
+
+.dev-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: calc(6 * var(--ui-px));
+  touch-action: pan-y;
+  user-select: text;
+}
+
+.dev-body dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: calc(1 * var(--ui-px)) calc(8 * var(--ui-px));
+  margin: 0;
+}
+
+.dev-body dt {
+  color: #9ca3af;
+}
+
+.dev-body dd {
+  margin: 0;
+  font-family: var(--font-numeric);
+}
+
+.dev-yes {
+  color: #f87171;
+  font-weight: 700;
+}
+
+.dev-card + .dev-card {
+  margin-top: calc(8 * var(--ui-px));
+  padding-top: calc(6 * var(--ui-px));
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+}
+
+.dev-card header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: calc(3 * var(--ui-px));
+  text-transform: capitalize;
+}
+
+.dev-mode {
+  font-weight: 700;
+  text-transform: none;
+}
+
+.dev-meter {
+  position: relative;
+  height: calc(5 * var(--ui-px));
+  margin-bottom: calc(4 * var(--ui-px));
+  border-radius: calc(3 * var(--ui-px));
+  background: rgb(255 255 255 / 0.12);
+}
+
+.dev-meter span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+}
+
+.dev-meter i {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 1px;
+  background: #fff;
+}
+
+.dev-params {
+  display: grid;
+  gap: calc(3 * var(--ui-px));
+}
+
+.dev-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(6 * var(--ui-px));
+}
+
+.dev-field input {
+  width: calc(58 * var(--ui-px));
+  padding: calc(2 * var(--ui-px)) calc(4 * var(--ui-px));
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: calc(3 * var(--ui-px));
+  background: rgb(0 0 0 / 0.4);
+  font-family: var(--font-numeric);
+  text-align: right;
+}
+
+.dev-log ol {
+  margin: calc(4 * var(--ui-px)) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dev-log li {
+  padding: calc(1 * var(--ui-px)) 0;
+}
+
+.dev-log time {
+  color: #7dd3fc;
+  font-family: var(--font-numeric);
+}
+
+.dev-small {
+  padding: calc(2 * var(--ui-px)) calc(8 * var(--ui-px));
+  border: 1px solid rgb(255 255 255 / 0.25);
+  border-radius: calc(3 * var(--ui-px));
+  background: none;
+}
+
+.dev-empty {
+  margin: 0;
+  color: #9ca3af;
+}

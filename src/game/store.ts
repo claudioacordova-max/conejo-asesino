@@ -1,7 +1,9 @@
 import { create } from 'zustand'
 import { resetCombat } from './combat'
 import { resetControls } from './controls'
+import { devEnabled } from './debug'
 import { KEY_SPOTS } from './level'
+import { resetPerception } from './perception'
 
 // Screen state machine: title -> playing <-> paused -> gameover -> playing | title.
 export type Screen = 'title' | 'playing' | 'paused' | 'gameover'
@@ -31,10 +33,9 @@ type GameState = {
   unhiddenAt: number // elapsed time when the guard last came out
   revealedSpot: number | null // hiding place the guard was pulled out of
   nearSpot: number | null // hiding place within reach (drives the action button)
-  spotted: boolean // an awake creature sees the guard (warning on the hide button)
   hide: (spot: number, seenBy: string[]) => void
   unhide: () => void
-  setNear: (spot: number | null, spotted: boolean) => void
+  setNear: (spot: number | null) => void
   start: () => void
   enterBuilding: () => void
   pickKey: () => void
@@ -61,7 +62,6 @@ const freshRun = {
   unhiddenAt: -Infinity,
   revealedSpot: null,
   nearSpot: null,
-  spotted: false,
   hasKnife: false,
   stabAt: -Infinity,
   stabHit: null as boolean | null,
@@ -96,6 +96,7 @@ export const useGame = create<GameState>()((set, get) => ({
     clearTimeout(caughtTimer)
     resetControls()
     resetCombat()
+    resetPerception()
     set((s) => ({ screen: 'playing', ...freshRun, ...drawSpots(), run: s.run + 1 }))
   },
   enterBuilding: () => set((s) => (isLive(s) && s.phase === 'street' ? { phase: 'inside' } : {})),
@@ -115,7 +116,7 @@ export const useGame = create<GameState>()((set, get) => ({
   hide: (spot, seenBy) =>
     set((s) => (isLive(s) && s.phase === 'inside' && s.hiddenIn === null ? { hiddenIn: spot, seenBy } : {})),
   unhide: () => set((s) => (isLive(s) && s.hiddenIn !== null ? { hiddenIn: null, seenBy: [], unhiddenAt: s.elapsed } : {})),
-  setNear: (nearSpot, spotted) => set((s) => (s.nearSpot === nearSpot && s.spotted === spotted ? {} : { nearSpot, spotted })),
+  setNear: (nearSpot) => set((s) => (s.nearSpot === nearSpot ? {} : { nearSpot })),
   togglePause: () =>
     set((s) =>
       s.outcome !== null
@@ -136,5 +137,5 @@ export const useGame = create<GameState>()((set, get) => ({
     set((s) => (isLive(s) && s.phase === 'inside' ? { elapsed: s.elapsed + Math.min(delta, MAX_STEP) } : {})),
 }))
 
-// Dev only: the browser console can read and drive the game state when testing.
-if (import.meta.env.DEV) (window as unknown as { __game?: typeof useGame }).__game = useGame
+// Dev server or ?dev: the browser console can read and drive the game state when testing.
+if (import.meta.env.DEV || devEnabled) (window as unknown as { __game?: typeof useGame }).__game = useGame

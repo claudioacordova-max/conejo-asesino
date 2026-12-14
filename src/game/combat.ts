@@ -1,3 +1,4 @@
+import { PARAMS, emitNoise } from './perception'
 import { creatures, playerPosition, type CreatureName } from './senses'
 import { isLive, useGame } from './store'
 
@@ -64,6 +65,7 @@ export function startStab() {
   const target = nearby(AIM_ASSIST, now)[0]
   if (target) guard.facing = Math.atan2(target.c.x - playerPosition.x, target.c.z - playerPosition.z)
   useGame.getState().setStab(now) // UI and animation follow the store
+  emitNoise(playerPosition, PARAMS.noiseStab, 'estocada', now)
 }
 
 /** Called every frame by the player: resolves the hit at STAB_HIT_TIME. */

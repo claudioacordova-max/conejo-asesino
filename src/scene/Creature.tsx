@@ -6,36 +6,36 @@ import { randomWalkable, stepToward } from '../game/chase'
 import { ATTACK_HIT_TIME, ATTACK_REACH, ATTACK_START, isStunned } from '../game/combat'
 import { HIDE_SPOTS, cellCenter, lineOfSight, type HideKind, type Point } from '../game/level'
 import {
-  CHECK_RADIUS,
-  SEARCH_TIME,
-  UNHIDE_GRACE,
-  creatures,
-  playerPosition,
-  sees,
+  PARAMS,
+  brains,
+  newBrain,
+  noises,
+  perceive,
+  setMode,
+  startSearch,
   type CreatureName,
-} from '../game/senses'
+} from '../game/perception'
+import { CHECK_RADIUS, creatures, playerPosition } from '../game/senses'
 import { isLive, useGame } from '../game/store'
 import { lightenSteel } from './knife'
 
-// Creatures modelled in Blender (art-source/<name>/build_<name>.py). Each waits in its room, then hunts the player
-// through the building along the grid path (game/chase.ts). Touching the player ends the run.
-//
-// While the guard hides (game/senses.ts), each awake creature is in one of these modes:
-//   hunt    knows where the guard is and runs at them (the normal state)
-//   reveal  saw the guard hide, or found its kind of hiding place: goes there and pulls the guard out
-//   search  lost the guard: runs to the hiding place's entry, then walks around it for SEARCH_TIME
-//   roam    walks from one random cell to another until the guard comes out
-// Two more, from the knife combat (game/combat.ts):
+// Creatures modelled in Blender (art-source/<name>/build_<name>.py). Each waits in its room, then patrols the building
+// along the grid paths (game/chase.ts). What they see and hear, and the alert modes, are in game/perception.ts:
+//   patrol   walks from one random cell to another: it does not know where the guard is
+//   suspect  walks to a point where it glimpsed or heard the guard
+//   hunt     runs at the guard while it sees them, then on to the last place it saw them
+//   search   walks around the last known point for a while, then patrols again
+// Hiding (game/senses.ts):
+//   reveal   saw the guard hide, or found them in its kind of hiding place: goes there and pulls the guard out
+// Knife combat (game/combat.ts):
 //   hunt, winding up: close to the guard it stops and swings; the blow lands ATTACK_HIT_TIME later if still in reach
-//   stun    stabbed by the guard: down and wounded for STUN_TIME, then it hunts again
+//   stun     stabbed by the guard: down and wounded for STUN_TIME, then it goes to where it was stabbed
 export type { CreatureName }
-type Mode = 'sleep' | 'hunt' | 'reveal' | 'search' | 'roam' | 'stun'
-type Brain = { mode: Mode; goal: Point | null; searchUntil: number | null; centre: Point | null; windupAt: number | null }
 
 type Config = {
   spawn: Point
-  wakeAfter: number // s inside the building before it starts hunting
-  speed: number // m/s while hunting (the player tops out at 4)
+  wakeAfter: number // s inside the building before it starts patrolling
+  speed: number // m/s while hunting (the player tops out at 4); the developer mode can change it
 }
 
 // Provisional numbers chosen by the agent (GAME.md, Números): all slower than the player, waking one after another.
@@ -48,16 +48,14 @@ export const CREATURES: Record<CreatureName, Config> = {
 const CLIP_RUN_SPEED = 5 // m/s the run clips were authored at
 const TURN_RATE = 8
 const SEPARATION = 1.1 // m: creatures push apart so they do not merge into one
-const WALK_SPEED = 1.5 // m/s while searching or roaming
 const CLIP_WALK_SPEED = 1.4 // m/s the walk clips were authored at
-const REACHED = 0.4 // m: close enough to a goal
+const REACHED = 0.4 // m: close enough to a patrol or search goal
 const REVEAL_REACH = 1.0 // m from the hiding place's entry: the guard is pulled out
 
 /** Which hiding place each creature checks on its own (the rabbit checks none). */
 const CHECKS: Partial<Record<CreatureName, HideKind>> = { oso: 'armario', gato: 'escritorio' }
 
 const positions = creatures
-const brains: Partial<Record<CreatureName, Brain>> = {}
 
 const url = (name: CreatureName) => `/models/${name}.glb`
 
@@ -89,7 +87,7 @@ export default function Creature({ name }: { name: CreatureName }) {
     root.current?.position.set(cfg.spawn.x, 0, cfg.spawn.z)
     root.current?.rotation.set(0, Math.PI, 0)
     positions[name] = { x: cfg.spawn.x, z: cfg.spawn.z, awake: false }
-    brains[name] = { mode: 'sleep', goal: null, searchUntil: null, centre: null, windupAt: null }
+    brains[name] = newBrain(cfg.spawn, Math.PI)
   }, [run, cfg, name])
 
   const play = (clip: string, timeScale = 1) => {
@@ -131,43 +129,54 @@ export default function Creature({ name }: { name: CreatureName }) {
       return
     }
 
-    // Stabbed: down and wounded, blind and harmless, until it recovers.
+    // Stabbed: down and wounded, blind, deaf and harmless, until it recovers.
     const now = state.elapsed
     if (isStunned(name, now)) {
-      brain.mode = 'stun'
-      brain.windupAt = null
+      if (brain.mode !== 'stun') {
+        brain.lastKnown = { x: playerPosition.x, z: playerPosition.z } // it knows where the stab came from
+        setMode(name, brain, 'stun', now, 'derribada')
+      }
+      brain.meter = 0
+      brain.sees = false
+      brain.hearing = false
+      brain.speed = 0
+      brain.lastNoise = noises.length ? noises[noises.length - 1].id : brain.lastNoise
       positions[name] = { x: p.x, z: p.z, awake: false }
       if (actions.stun) play('stun')
       else play('idle', 0.2)
       return
     }
-    if (brain.mode === 'stun') Object.assign(brain, { mode: 'hunt', goal: null, searchUntil: null })
+    if (brain.mode === 'stun') setMode(name, brain, 'suspect', now, 'se recupera, va adonde la apuñalaron')
+    if (brain.mode === 'sleep') setMode(name, brain, 'patrol', now, 'despierta y patrulla')
 
-    // Mode changes.
+    // What it sees and hears this frame, and the alert mode that follows (game/perception.ts).
     const hiddenIn = state.hiddenIn
     const spot = hiddenIn === null ? null : HIDE_SPOTS[hiddenIn]
-    if (brain.mode === 'sleep') brain.mode = spot ? 'roam' : 'hunt'
+    perceive(name, brain, { pos: p, facing: g.rotation.y, player: playerPosition, hidden: spot !== null, now, dt: delta })
+
+    // Hiding places: one that saw the guard get in, or finds them in its kind of hiding place, pulls them out.
     if (spot) {
-      if (brain.mode === 'hunt') {
-        if (state.seenBy.includes(name)) brain.mode = 'reveal'
-        else Object.assign(brain, { mode: 'search', goal: spot.entry, centre: spot.entry, searchUntil: null })
-      }
-      if (
+      if (brain.mode !== 'reveal' && state.seenBy.includes(name)) {
+        brain.lastKnown = { ...spot.entry }
+        setMode(name, brain, 'reveal', now, 'te vio esconderte, va a sacarte')
+      } else if (
         brain.mode !== 'reveal' &&
         CHECKS[name] === spot.kind &&
         Math.hypot(spot.entry.x - p.x, spot.entry.z - p.z) < CHECK_RADIUS &&
         lineOfSight(p, spot.entry)
-      )
-        brain.mode = 'reveal'
-    } else if (brain.mode !== 'hunt') {
-      if (sees(p, playerPosition) || state.elapsed - state.unhiddenAt >= UNHIDE_GRACE) brain.mode = 'hunt'
+      ) {
+        brain.lastKnown = { ...spot.entry }
+        setMode(name, brain, 'reveal', now, `revisa el ${spot.kind} y te encuentra`)
+      }
+    } else if (brain.mode === 'reveal') {
+      startSearch(name, brain, brain.lastKnown ?? p, now, 'saliste antes de que llegara, busca')
     }
 
-    // Goal and speed for the mode.
+    // Goal and speed for the mode: running while hunting or going to pull the guard out, walking otherwise.
     let goal: Point
-    let speed = cfg.speed
-    if (brain.mode !== 'hunt') brain.windupAt = null
+    let speed = PARAMS.creatureWalk
     if (brain.mode === 'hunt') {
+      speed = cfg.speed
       const dxp = playerPosition.x - p.x
       const dzp = playerPosition.z - p.z
       const d = Math.hypot(dxp, dzp)
@@ -175,44 +184,50 @@ export default function Creature({ name }: { name: CreatureName }) {
         // Winding up: stand, face the guard, and land the blow if they are still in reach.
         g.rotation.y = Math.atan2(dxp, dzp)
         positions[name] = { x: p.x, z: p.z, awake: true }
+        brain.speed = 0
         if (now - brain.windupAt >= ATTACK_HIT_TIME) {
           brain.windupAt = null
-          if (d < ATTACK_REACH) state.caught(name)
+          if (d < ATTACK_REACH && state.hiddenIn === null) state.caught(name)
         }
         return
       }
-      if (d < ATTACK_START) {
+      if (!spot && d < ATTACK_START && lineOfSight(p, playerPosition)) {
         brain.windupAt = now
+        brain.speed = 0
         g.rotation.y = Math.atan2(dxp, dzp)
         swing()
         return
       }
-      goal = playerPosition
+      goal = brain.lastKnown ?? playerPosition
     } else if (brain.mode === 'reveal' && spot) {
+      speed = cfg.speed
       if (Math.hypot(spot.entry.x - p.x, spot.entry.z - p.z) < REVEAL_REACH) {
         g.rotation.y = Math.atan2(spot.prop.x - p.x, spot.prop.z - p.z)
         state.caught(name)
         return
       }
       goal = spot.entry
+    } else if (brain.mode === 'suspect' && brain.lastKnown) {
+      goal = brain.lastKnown
     } else {
-      if (brain.mode === 'reveal') brain.mode = 'roam'
-      if (!brain.goal || Math.hypot(brain.goal.x - p.x, brain.goal.z - p.z) < REACHED) {
-        if (brain.mode === 'search' && brain.searchUntil === null) brain.searchUntil = state.elapsed + SEARCH_TIME
-        if (brain.mode === 'search' && state.elapsed > brain.searchUntil!) brain.mode = 'roam'
-        brain.goal = brain.mode === 'search' ? randomWalkable(brain.centre!, 3) : randomWalkable()
-      }
+      if (brain.mode !== 'search') setMode(name, brain, 'patrol', now, 'patrulla')
+      if (!brain.goal || Math.hypot(brain.goal.x - p.x, brain.goal.z - p.z) < REACHED)
+        brain.goal =
+          brain.mode === 'search' ? randomWalkable(brain.lastKnown ?? p, PARAMS.searchRadius) : randomWalkable()
       goal = brain.goal
-      // Running to where the guard vanished, walking while looking around or roaming.
-      if (brain.mode === 'roam' || brain.searchUntil !== null) speed = WALK_SPEED
     }
+    brain.goal = goal
 
     const target = stepToward(p, goal)
     if (!target) {
-      brain.goal = null
+      // No way there (it should not happen on this map): look around where it stands instead.
+      if (brain.mode === 'hunt' || brain.mode === 'suspect') startSearch(name, brain, p, now, 'no puede llegar, busca aquí')
+      else brain.goal = null
+      brain.speed = 0
       play('idle')
       return
     }
+    brain.speed = speed
     let mx = target.x - p.x
     let mz = target.z - p.z
     const len = Math.hypot(mx, mz)
@@ -241,7 +256,7 @@ export default function Creature({ name }: { name: CreatureName }) {
       const diff = Math.atan2(Math.sin(facing - g.rotation.y), Math.cos(facing - g.rotation.y))
       g.rotation.y += diff * Math.min(1, TURN_RATE * delta)
     }
-    if (speed === WALK_SPEED) play('walk', speed / CLIP_WALK_SPEED)
+    if (brain.mode !== 'hunt' && brain.mode !== 'reveal') play('walk', speed / CLIP_WALK_SPEED)
     else play('run', speed / CLIP_RUN_SPEED)
   })
 

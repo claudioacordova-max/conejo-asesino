@@ -356,8 +356,8 @@ html[data-target^='mobile'] body {
   }
 }
 
-/* Hide / come out: a round contextual button where the right thumb rests, above the camera drag zone. Red tint and
-   a warning line when a creature is watching (it would see the guard get in). */
+/* Hide / come out: a round contextual button where the right thumb rests, above the camera drag zone. It never tells
+   whether a creature is watching (GAME.md: no on-screen hints about noise or visibility). */
 .hud-action {
   position: absolute;
   right: calc(56 * var(--ui-px));
@@ -386,11 +386,6 @@ html[data-target^='mobile'] body {
 .hud-action .ui-button .icon {
   width: 1.6em;
   height: 1.6em;
-}
-
-.hud-action-warn .ui-button {
-  border-color: var(--color-accent-strong);
-  color: #ffb3bc;
 }
 
 .hud-action-note {
