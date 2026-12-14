@@ -236,7 +236,7 @@ export function packTick(ctx: PackContext) {
     if (s && !s.lost) {
       const hunting = awake.filter((n) => brains[n]!.mode === 'hunt')
       const h = pack.hunter ? brains[pack.hunter] : undefined
-      if (!hunting.length || (h && h.mode === 'search')) lose(now, s, 'te perdieron de vista')
+      if (!hunting.length || (h && h.mode === 'search')) lose(now, s, 'te perdió de vista')
       else if (!h || h.mode !== 'hunt') forced = true // the hunter was stabbed or went to pull the guard out
     }
     if (s && now - s.seenAt > PACK.forget) {
