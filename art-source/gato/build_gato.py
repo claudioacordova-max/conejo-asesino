@@ -1,5 +1,5 @@
 """Construye el enemigo "gato" desde cero: malla de papel/cartón facetada, textura
-procedural (papel arrugado + cara pintada a mano), esqueleto de 18 huesos y 4 acciones.
+procedural (papel arrugado + cara pintada a mano), esqueleto de 18 huesos y 5 acciones.
 
 Uso (Blender 5.3, modo de fondo):
   blender --background --factory-startup --python-exit-code 1 --python build_gato.py -- \
@@ -7,7 +7,7 @@ Uso (Blender 5.3, modo de fondo):
 
 Convenciones: metros, origen entre los pies (suelo z=0), frente hacia -Y (=> +Z en glTF).
 Una malla "gato" con piel sobre la armadura "gato_rig"; un material M_gato con T_gato.
-Acciones (30 fps, sin root motion): idle, walk, run (cíclicas), attack (una vez, 0,8 s).
+Acciones (30 fps, sin root motion): idle, walk, run, stun (cíclicas), attack (una vez, 0,8 s).
 """
 import math
 import os
@@ -759,6 +759,93 @@ def pose_attack(P, f, n):
     P.rot("whisker.R", z=D(-v["wh"]))
 
 
+def pose_stun(P, f, n):
+    """Aturdido y herido en el suelo (2 s, cíclica): de rodillas encogido sobre los talones,
+    cabeza gacha (cara aún legible), brazos abrazando el cuerpo, temblor leve y bigotes caídos.
+    Punto más alto < 1,2 m, sin hundirse en el suelo y mezcla limpia desde run."""
+    p = f / n
+    tau = 2 * math.pi
+
+    # respiración agitada (2 ciclos en 2 s), vaivén lento de agotamiento (1 ciclo) y temblor leve
+    breath = math.sin(tau * p * 2)
+    sway = math.sin(tau * p)
+    shiver = math.sin(tau * p * 6)
+    shudder = _twitch(p, 0.16, 0.42, 1.0, 2.5) + _twitch(p, 0.58, 0.84, 0.85, 2.5)
+
+    # de rodillas desplomado hacia los talones: muslo inclinado hacia delante, espinilla plana en el suelo
+    # inclinación ~66° total en cabeza: punto más alto < 1,15 m y cara aún legible desde frente y cámara del juego
+    h_lean = D(35.0) + D(1.6) * breath + D(0.8) * sway
+    a_l = D(70.0) - D(0.8) * breath
+    k_l = D(158.0) - D(0.8) * breath
+    a_r = D(66.0) - D(0.8) * breath
+    k_r = D(154.0) - D(0.8) * breath
+
+    # altura de hips: rodillas y espinillas apoyadas sobre z = 0 (sin hundirse ni flotar)
+    hips_dz = -0.695 - 0.008 * breath + 0.003 * sway
+    hips_dx = 0.012 * sway + 0.002 * shiver
+    P.loc("hips", x=hips_dx, y=0.06, z=hips_dz)
+    P.rot("hips",
+          x=h_lean,
+          y=D(-4.0) + D(1.8) * sway + D(0.4) * shudder,
+          z=D(6.0) + D(2.2) * sway)
+
+    # piernas de rodillas ligeramente abiertas y asimétricas para lectura clara de "caído"
+    P.rot("thigh.L", x=-(a_l + h_lean), y=D(9.0), z=D(-8.0))
+    P.rot("shin.L", x=k_l, y=D(-4.0))
+    P.rot("thigh.R", x=-(a_r + h_lean), y=D(-11.0), z=D(8.0))
+    P.rot("shin.R", x=k_r, y=D(4.0))
+
+    # torso encogido hacia delante sin pellizcar la caja de cartón
+    P.rot("spine",
+          x=D(7.5) + D(0.9) * breath + D(0.3) * shudder,
+          y=D(-1.5) + D(0.8) * sway,
+          z=D(-2.0))
+    P.rot("chest",
+          x=D(7.5) + D(1.0) * breath + D(0.4) * shudder,
+          y=D(-1.5) + D(1.0) * sway + D(0.4) * shiver,
+          z=D(-2.5))
+
+    # cabeza gacha (~65° total) y ladeada de dolor con temblor leve
+    P.rot("neck",
+          x=D(6.5) + D(1.0) * breath + D(0.5) * shudder,
+          y=D(-3.5) + D(1.5) * sway)
+    P.rot("head",
+          x=D(8.5) + D(1.6) * breath + D(0.9) * shudder + D(0.8) * shiver,
+          y=D(-11.0) + D(3.8) * sway + D(1.2) * shudder + D(0.9) * shiver,
+          z=D(5.0) + D(2.2) * sway + D(0.8) * shiver)
+
+    # orejas abatidas/caídas hacia los lados y ligeramente hacia delante (bajan altura y refuerzan derrota)
+    ear_vib = D(2.5) * shudder + D(1.3) * shiver
+    P.rot("ear.L", x=D(20.0) + D(2.0) * breath + ear_vib, y=D(48.0) + D(2.5) * breath)
+    P.rot("ear.R", x=D(18.0) + D(2.0) * breath - ear_vib, y=D(-50.0) - D(2.5) * breath)
+
+    # bigotes claramente caídos hacia abajo en mundo (Y hacia -Z local + Z hacia -Y facial) con temblor leve
+    wh_vib = D(3.2) * shudder + D(1.6) * shiver
+    P.rot("whisker.L", y=D(32.0) + D(2.2) * breath + wh_vib, z=D(-20.0) + D(1.6) * shiver)
+    P.rot("whisker.R", y=D(-32.0) - D(2.2) * breath - wh_vib, z=D(20.0) - D(1.6) * shiver)
+
+    # brazos sobre el cuerpo (sujetándose el abdomen/pecho herido con silueta limpia)
+    # codos ligeramente abiertos para separarse del torso y antebrazos cruzados al frente
+    arm_vib = D(1.5) * shudder + D(0.8) * shiver
+    P.rot("upperarm.L",
+          x=D(-34.0) - D(2.5) * breath + arm_vib,
+          y=D(-10.0) - D(1.2) * breath,
+          z=D(-10.0))
+    P.rot("forearm.L",
+          x=D(-66.0) - D(3.0) * breath + arm_vib,
+          y=D(52.0) + D(2.0) * breath,
+          z=D(-22.0))
+
+    P.rot("upperarm.R",
+          x=D(-26.0) - D(2.2) * breath - arm_vib,
+          y=D(10.0) + D(1.2) * breath,
+          z=D(10.0))
+    P.rot("forearm.R",
+          x=D(-56.0) - D(2.8) * breath - arm_vib,
+          y=D(-54.0) - D(2.0) * breath,
+          z=D(22.0))
+
+
 def iter_fcurves(act):
     for layer in act.layers:
         for strip in layer.strips:
@@ -774,6 +861,7 @@ def build_actions(rig):
         ("walk", 30, lambda f, n: pose_walk(P, f, n)),    # zancada ~1,4 m en 1,0 s -> 1,4 m/s
         ("run", 16, lambda f, n: pose_run(P, f, n)),      # ciclo ~2,67 m en 0,53 s -> 5 m/s
         ("attack", 24, lambda f, n: pose_attack(P, f, n)),  # 0,8 s
+        ("stun", 60, lambda f, n: pose_stun(P, f, n)),    # 2,0 s (cíclica, aturdido en el suelo)
     ]
     acts = []
     for name, n, fn in clips:
