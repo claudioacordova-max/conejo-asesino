@@ -22,6 +22,13 @@ Juego de terror en tercera persona para celular. Eres un guardia de seguridad qu
 - Combate con cuchillo: con el cuchillo aparece un botón de ataque. La estocada del guardia es más rápida que el ataque de las criaturas: si aciertas antes de que te golpeen, la criatura cae al suelo herida y se queda ahí hasta recuperarse; si no eres lo bastante rápido, te atrapa y pierdes. Si fallas la estocada, hay que esperar antes de la siguiente. Por ahora el cuchillo no se rompe (prueba; se evaluará después).
 - Cada sala tiene identidad propia: archivo, mantenimiento, oficinas abandonadas, sala de reuniones y alguna sala vacía.
 - Sin contador de tiempo en pantalla.
+- Percepción (aprobada el 2026-12-14; reemplaza a «las criaturas saben siempre dónde está» cuando se implemente): las criaturas no saben dónde estás. Patrullan, sospechan e investigan lo que oyen o entreven, cazan cuando te ven y buscan cuando te pierden. Ven en un cono hacia donde miran, más lejos con luz y mucho menos a oscuras, y la detección no es instantánea. Oyen tus pasos según tu ritmo: sigilo casi en silencio, caminar algo, correr mucho, y también armarios y estocadas. El ruido rodea las paredes.
+- Sin ayudas en pantalla sobre ruido o visibilidad (ni ondas ni ojo). El jugador lo entiende por el sonido real: el volumen y el tipo de tus pasos cambian con el ritmo. Las criaturas emiten un sonido al sospechar y otro al detectarte.
+- Modo desarrollador (no visible al jugador): pestañas con información de depuración para comprobar que las mecánicas y los números se cumplen.
+- Coordinación: cuando una criatura te ve, grita y todas comparten tu posición y dirección; la información caduca si nadie te ve. Se reparten roles para no entrar por el mismo lado: la que te vio caza, otra corta por donde vas a pasar y otra bloquea otra salida de la sala. Nunca se cierran todas las salidas; la que bloquea entra después de un rato. Con la llave, el oso vigila el recibidor. Si te pierden, revisan salas distintas; si estás escondido y no te vieron entrar, se van de la sala y te dejan una ventana para escapar.
+- Linterna: se enciende y apaga con un botón y empieza encendida. Encendida ves, pero te delata: te ven desde más lejos y, si el haz ilumina algo que una criatura mira, sospecha. Apagada casi no ves, pero solo te detectan de muy cerca. Quieto a oscuras con la linterna apagada es un escondite suave (no invisible). Los ojos de las criaturas brillan un poco en la oscuridad.
+- Pilas: la batería solo se gasta con la linterna encendida. Con poca batería la luz se debilita y parpadea. Hay 2 o 3 pilas por partida en lugares al azar.
+- Guardia: tres ritmos según el empuje del joystick (sigilo agachado, caminar, correr). Sostiene la linterna firme con el brazo derecho, apuntando hacia donde mira la cámara.
 - El protagonista es un guardia de seguridad.
 - La partida comienza en la calle; el jugador entra al edificio que debe cuidar y ahí empieza el juego.
 - Todo el juego ocurre dentro del edificio (ya no en un bosque).
@@ -40,6 +47,8 @@ Sin definir. Valores provisionales del agente (en `src/scene/Player.tsx` y `src/
 
 - Cuchillo (del diseñador): la criatura apuñalada queda en el suelo 10 s; tras una estocada fallida, 5 s de espera. Usos ilimitados por ahora.
 - Cuchillo (provisionales del agente, `src/game/combat.ts`): estocada de 0,35 s que acierta a los 0,15 s, alcance 1,9 m en un arco de unos 70° por delante, y gira sola hacia la criatura más cercana a menos de 2,6 m. La criatura se detiene a 1,3 m para atacar y su golpe llega 0,5 s después (alcance 1,7 m). El cuchillo se recoge a 1,3 m.
+
+- Percepción, luz y pilas (propuesta aprobada, para probar): cono de visión de 110°; con luz te ven hasta 12 m y a oscuras con la linterna apagada a 3–4 m (quieto, a 2 m); la detección tarda de 0,3 a 1 s según la distancia; los pasos se oyen a 0 m en sigilo, 3 m al caminar y 8 m al correr; la información compartida caduca a los 10 s sin verte; una pila dura 90 s encendida y se empieza con una; sigilo 1,5 m/s, caminar 3 m/s, correr 4 m/s.
 
 ## Preguntas abiertas
 
@@ -65,12 +74,13 @@ Sin definir. Valores provisionales del agente (en `src/scene/Player.tsx` y `src/
 9. [x] Identidad de las salas con tres kits de muebles en Blender (Gemini por Antigravity): oficina, archivo y mantenimiento.
 10. [x] Cuchillo en la mano del conejo (Blender), cuchillo encontrable para el guardia, botón de ataque, estocada y aturdido de las tres criaturas.
 
-Pendientes para después (pedidos por el diseñador el 2026-12-14, sin empezar):
+Etapas de persecución, linterna y oscuridad (aprobadas el 2026-12-14; las implementa el CLI de Claude con Opus en esfuerzo medio, una etapa por encargo):
 
-- Linterna: que el guardia la sostenga firme y alumbre hacia donde mira (hoy el brazo la bambolea), y pilas que se gastan.
-- Detección: líneas de visión y ruido que se entiendan (cuándo haces ruido y cuándo no).
-- Escondites: que las criaturas salgan de la sala después de un momento y dejen una ventana clara para escapar.
-- Oscuridad: definir si las zonas oscuras sirven para esconderse.
+11. [ ] Percepción: estados de alerta, cono de visión con detección gradual, ruido de pasos por la cuadrícula. Modo desarrollador con pestañas de depuración.
+12. [ ] Sonido: pasos que cambian con el ritmo, sonidos de sospecha y de alerta de las criaturas.
+13. [ ] Guardia: sigilo, caminar y correr (animación de caminar agachado); linterna firme que apunta con la cámara; botón para encenderla y apagarla.
+14. [ ] Luz y oscuridad: distancias de detección según la luz, la linterna delata, ojos que brillan, pilas y barra de batería.
+15. [ ] Coordinación: información compartida, roles para cazar, cortar y bloquear, búsqueda repartida y salida de la sala cuando te escondes.
 
 ## Estado
 
