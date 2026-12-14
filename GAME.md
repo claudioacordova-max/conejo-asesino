@@ -17,6 +17,8 @@ Juego de terror en tercera persona para celular. Eres un guardia de seguridad qu
 - La llave aparece encima de una mesa o escritorio elegido al azar entre varios lugares del edificio, distinto en cada partida; con la llave puede salir por la puerta principal y gana.
 - El guardia puede esconderse debajo de un escritorio o dentro de un armario (primera versión, simple): las criaturas saben siempre dónde está salvo cuando está escondido. Si una criatura lo ve entrar, lo saca y pierde. Si no, lo pierden: lo buscan cerca del escondite y después rondan por el edificio. Al salir vuelven a perseguirlo (de inmediato las que lo ven salir).
 - El oso revisa los armarios que tiene cerca y el gato los escritorios; el conejo no revisa escondites.
+- El conejo, y solo él, lleva siempre un cuchillo en la mano desde el principio (referencia `art-source/referencias/conejo-cuchillo.webp`: hoja metálica en punta, guarda y mango negros; no hace falta que brille tanto, pero debe leerse como metal).
+- En el edificio se pueden encontrar objetos útiles además de la llave, como un cuchillo con el que el guardia puede defenderse y pilas para la linterna (diseño en propuesta).
 - Cada sala tiene identidad propia: archivo, mantenimiento, oficinas abandonadas, sala de reuniones y alguna sala vacía.
 - Sin contador de tiempo en pantalla.
 - El protagonista es un guardia de seguridad.
@@ -42,6 +44,7 @@ Sin definir. Valores provisionales del agente (en `src/scene/Player.tsx` y `src/
 - ¿Velocidades del guardia y de cada criatura, y cuándo despierta cada una? ¿Hay carrera o resistencia?
 - ¿Las criaturas saben siempre dónde está el guardia (así es ahora) o deben verlo u oírlo?
 - ¿Cómo es el edificio por dentro (oficinas, hospital, bodega...)? Se parte de pasillos deteriorados como en la referencia del conejo.
+- Cuchillo del guardia: ¿de un solo uso o de varios? ¿Aturde a la criatura o la elimina?
 - ¿Orientación? Se eligió horizontal (`mobile-landscape`), lo habitual en tercera persona con joystick; se puede cambiar a vertical.
 
 ## Plan actual
@@ -57,6 +60,13 @@ Sin definir. Valores provisionales del agente (en `src/scene/Player.tsx` y `src/
 7. [x] Llave en un lugar al azar entre 6 mesas y escritorios.
 8. [x] Esconderse bajo escritorios y en armarios; criaturas que buscan y rondan; el oso revisa armarios y el gato escritorios.
 9. [x] Identidad de las salas con tres kits de muebles en Blender (Gemini por Antigravity): oficina, archivo y mantenimiento.
+
+Pendientes para después (pedidos por el diseñador el 2026-12-14, sin empezar):
+
+- Linterna: que el guardia la sostenga firme y alumbre hacia donde mira (hoy el brazo la bambolea), y pilas que se gastan.
+- Detección: líneas de visión y ruido que se entiendan (cuándo haces ruido y cuándo no).
+- Escondites: que las criaturas salgan de la sala después de un momento y dejen una ventana clara para escapar.
+- Oscuridad: definir si las zonas oscuras sirven para esconderse.
 
 ## Estado
 
