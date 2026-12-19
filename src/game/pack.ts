@@ -698,10 +698,11 @@ export function searchGoal(b: Brain, rnd: () => number = Math.random): Point | n
 
 export const GATE = {
   release: 1, // s outside the room before the guard (or the enemy holding the pass) counts as gone
+  settle: 3, // s a creature keeps going to its waiting cell after its goal leaves the room (see gateGoal)
   waitCells: 3, // cells by path from an exit to the waiting cell (3-exit rooms; maintenance uses PACK.singleExitGap)
 }
 
-export type Waiting = { exit: string; at: Point; cell: Cell }
+export type Waiting = { exit: string; at: Point; cell: Cell; askedAt: number } // askedAt: last time its goal was in the room
 
 export const gate = {
   active: false,
@@ -819,7 +820,11 @@ export function gateGoal(name: CreatureName, pos: Point, goal: Point, now: numbe
   if (!zone) return null
   const inside = inZone(pos, zone)
   const goalIn = inZone(goal, zone)
-  if (!inside && !goalIn) {
+  // Turning away to its waiting cell, a hunting creature can lose sight of the guard, which sends it back to its role's
+  // post; on the way it sees them again, and so on, pacing on the spot. Once sent to wait it settles there a moment.
+  const waiting = gate.waiting[name]
+  const settling = !!waiting && !!gate.admitted && now - waiting.askedAt < GATE.settle
+  if (!inside && !goalIn && !settling) {
     // Only the way crosses the room: go round it while the usual way would cross it (the whole way, not just the next
     // step, or a creature would swing between the two routes at a corner).
     if (!pathCrosses(zone, pos, goal)) return null
@@ -832,6 +837,7 @@ export function gateGoal(name: CreatureName, pos: Point, goal: Point, now: numbe
   }
   const w = gate.waiting[name] ?? assignWait(name, pos, zone)
   if (!w) return null // no waiting cell at all (not on this map): behave as before
+  if (inside || goalIn) w.askedAt = now
   const step = inside ? (stepToward(pos, w.at) ?? w.at) : (avoidStep(zone, pos, w.at) ?? stepToward(pos, w.at) ?? w.at)
   return { step, waiting: w, look: zone.anchor }
 }
@@ -870,7 +876,7 @@ function assignWait(name: CreatureName, pos: Point, zone: Zone, forbid?: string)
   if (!opts.length) return null
   const fairWith = (id: string) => exits.length <= 1 || new Set([...held, id]).size < exits.length
   const pick = opts.find((o) => fairWith(o.e.id)) ?? opts.find((o) => held.has(o.e.id)) ?? opts[0]
-  const w = { exit: pick.e.id, at: pick.at, cell: pick.cell }
+  const w = { exit: pick.e.id, at: pick.at, cell: pick.cell, askedAt: gate.waiting[name]?.askedAt ?? pack.lastTick }
   gate.waiting[name] = w
   debugLog(pack.lastTick, () => `${name}: espera fuera de ${zone.label}, ${pick.e.label} (${PACK_FMT(pick.at)})`)
   return w

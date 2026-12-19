@@ -177,10 +177,39 @@ export const KEY_SPOTS: (Point & { y: number })[] = PLACED.filter((p) => p.key).
  */
 export const ITEM_SPOTS: (Point & { y: number })[] = [...KEY_SPOTS, ...PLACED.filter((p) => p.item && !p.key).map(findSpot)]
 
-/** Free line between two points on the floor plan (walls and closed doors block it, open doorways do not). */
+/**
+ * Tall stacks (the archive's box towers, 2.1 m) block a line like a wall: their footprint, a little shrunk so a line
+ * that only grazes a corner still passes. Their cells are also off the creatures' grid (nav), so neither end of a line
+ * between two creatures, the guard or a lamp is ever inside one.
+ */
+const SIGHT_BLOCKERS = PLACED.filter((p) => p.def.sight && !p.tip).map((p) => ({
+  minX: p.x - p.hx + 0.08,
+  maxX: p.x + p.hx - 0.08,
+  minZ: p.z - p.hz + 0.08,
+  maxZ: p.z + p.hz - 0.08,
+}))
+
+/** Whether the segment a→b crosses the box (slab test). */
+function segmentHitsBox(a: Point, dx: number, dz: number, b: { minX: number; maxX: number; minZ: number; maxZ: number }) {
+  const sx = slab(a.x, dx, b.minX, b.maxX)
+  if (!sx) return false
+  const sz = slab(a.z, dz, b.minZ, b.maxZ)
+  if (!sz) return false
+  return Math.max(0, sx[0], sz[0]) <= Math.min(1, sx[1], sz[1])
+}
+/** Parameter range [t0, t1] of p + t·d inside [lo, hi], or null. */
+function slab(p: number, d: number, lo: number, hi: number): [number, number] | null {
+  if (Math.abs(d) < 1e-9) return p < lo || p > hi ? null : [-Infinity, Infinity]
+  const u0 = (lo - p) / d
+  const u1 = (hi - p) / d
+  return u0 < u1 ? [u0, u1] : [u1, u0]
+}
+
+/** Free line between two points on the floor plan (walls, closed doors and tall stacks block it, open doorways do not). */
 export function lineOfSight(a: Point, b: Point): boolean {
   const dx = b.x - a.x
   const dz = b.z - a.z
+  for (const box of SIGHT_BLOCKERS) if (segmentHitsBox(a, dx, dz, box)) return false
   const steps = Math.ceil(Math.hypot(dx, dz) / 0.3)
   for (let i = 1; i < steps; i++) {
     const c = worldToCell(a.x + (dx * i) / steps, a.z + (dz * i) / steps)

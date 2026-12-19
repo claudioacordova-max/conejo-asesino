@@ -1,18 +1,23 @@
 import { useGLTF } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { BufferGeometry, Euler, Group, Matrix4, Quaternion, Vector3, type Material, type Mesh, type Object3D } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { HIDE_SPOTS, PLACED, type Placed } from '../game/level'
-import type { Kit } from '../game/rooms'
+import { BASE_KITS, THEME_KITS, type Kit } from '../game/rooms'
 import { useGame } from '../game/store'
+import StaticScreen, { type Screen } from './StaticScreen'
 
-// The rooms' furniture (game/rooms.ts), from three Blender kits. Every prop of a kit shares one material, so each
-// kit is merged into a single static mesh per material: a whole building of furniture in a handful of draw calls.
-// Only the wardrobe doors stay separate, to swing open.
-const KITS: Kit[] = ['kit_oficina', 'kit_archivo', 'kit_mantenimiento']
+// The rooms' furniture (game/rooms.ts), from Blender kits. Every prop of a kit shares one material, so each kit is
+// merged into a single static mesh per material: a whole building of furniture in a handful of draw calls. Only the
+// wardrobe doors stay separate, to swing open, and the old monitor's screen, to show static.
+//
+// Loading: the furniture kits are preloaded with the rest of the models. The three decoration kits (the rooms where an
+// ally can appear) start loading only once the furniture is on screen and the browser is idle, each on its own: the
+// game opens in the street, so they are in place long before the guard reaches those rooms.
 const url = (kit: Kit) => `/models/${kit}.glb`
 const DOOR_NAMES = ['armario_puerta_L', 'armario_puerta_R'] as const
+const SCREEN_NAME = 'monitor_pantalla'
 const DOOR_OPEN = 1.75 // rad when the guard is pulled out
 const DOOR_PEEK = 1.1 // rad while the guard gets in or out
 const DOOR_PEEK_TIME = 0.55 // s
@@ -20,13 +25,14 @@ const DOOR_PEEK_TIME = 0.55 // s
 function placementMatrix(p: Placed) {
   const tip = p.tip ? -Math.PI / 2 : 0
   return new Matrix4().compose(
-    new Vector3(p.x, p.tip ? p.def.d / 2 : 0, p.z),
+    new Vector3(p.x, p.tip ? p.def.d / 2 : (p.y ?? 0), p.z),
     new Quaternion().setFromEuler(new Euler(tip, p.rotY, 0, 'YXZ')),
     new Vector3(1, 1, 1),
   )
 }
 
 const isDoor = (o: Object3D | null): boolean => !!o && (DOOR_NAMES.some((n) => o.name.startsWith(n)) || isDoor(o.parent))
+const isScreen = (o: Object3D | null): boolean => !!o && (o.name.startsWith(SCREEN_NAME) || isScreen(o.parent))
 
 type Door = { matrix: Matrix4; node: Object3D; side: 1 | -1; spot: number }
 
@@ -34,6 +40,7 @@ function buildKit(scene: Object3D, kit: Kit) {
   scene.updateMatrixWorld(true)
   const byMaterial = new Map<Material, BufferGeometry[]>()
   const doors: Door[] = []
+  const screens: Screen[] = []
   for (const p of PLACED) {
     if (p.def.kit !== kit) continue
     const node = scene.getObjectByName(p.n)
@@ -45,6 +52,10 @@ function buildKit(scene: Object3D, kit: Kit) {
     node.traverse((o) => {
       const mesh = o as Mesh
       if (!mesh.isMesh || isDoor(mesh)) return
+      if (isScreen(mesh)) {
+        screens.push({ geometry: mesh.geometry, matrix: new Matrix4().multiplyMatrices(toWorld, mesh.matrixWorld) })
+        return
+      }
       const geometry = mesh.geometry.clone().applyMatrix4(new Matrix4().multiplyMatrices(toWorld, mesh.matrixWorld))
       const material = mesh.material as Material
       if (!byMaterial.has(material)) byMaterial.set(material, [])
@@ -75,7 +86,7 @@ function buildKit(scene: Object3D, kit: Kit) {
     if (geometry) merged.push({ geometry, material })
     else parts.forEach((g) => merged.push({ geometry: g, material }))
   }
-  return { merged, doors }
+  return { merged, doors, screens }
 }
 
 function WardrobeDoor({ door }: { door: Door }) {
@@ -108,7 +119,7 @@ function WardrobeDoor({ door }: { door: Door }) {
 
 function KitFurniture({ kit }: { kit: Kit }) {
   const { scene } = useGLTF(url(kit))
-  const { merged, doors } = useMemo(() => buildKit(scene, kit), [scene, kit])
+  const { merged, doors, screens } = useMemo(() => buildKit(scene, kit), [scene, kit])
   return (
     <>
       {merged.map((m, i) => (
@@ -117,18 +128,44 @@ function KitFurniture({ kit }: { kit: Kit }) {
       {doors.map((d, i) => (
         <WardrobeDoor key={i} door={d} />
       ))}
+      {screens.length > 0 && <StaticScreen screens={screens} />}
     </>
   )
+}
+
+/** Mounted once everything in its Suspense boundary has loaded. */
+function Loaded({ onLoad }: { onLoad: () => void }) {
+  useEffect(onLoad, [onLoad])
+  return null
 }
 
 export default function Furniture() {
+  const [themes, setThemes] = useState(false)
+  const baseLoaded = useMemo(
+    () => () => {
+      // Wait for an idle moment after the furniture's first frames (the merge above takes a few ms).
+      const go = () => setThemes(true)
+      if ('requestIdleCallback' in window) window.requestIdleCallback(go, { timeout: 1500 })
+      else setTimeout(go, 300)
+    },
+    [],
+  )
   return (
     <>
-      {KITS.map((k) => (
-        <KitFurniture key={k} kit={k} />
-      ))}
+      <Suspense fallback={null}>
+        {BASE_KITS.map((k) => (
+          <KitFurniture key={k} kit={k} />
+        ))}
+        <Loaded onLoad={baseLoaded} />
+      </Suspense>
+      {themes &&
+        THEME_KITS.map((k) => (
+          <Suspense key={k} fallback={null}>
+            <KitFurniture kit={k} />
+          </Suspense>
+        ))}
     </>
   )
 }
 
-for (const k of KITS) useGLTF.preload(url(k))
+for (const k of BASE_KITS) useGLTF.preload(url(k))
