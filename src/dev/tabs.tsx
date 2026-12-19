@@ -10,12 +10,14 @@ import {
   type SoundId,
   type SoundLog,
 } from '../audio/engine'
+import { ALLY, ally, allyReady } from '../game/ally'
 import { BATTERY, beamFactor } from '../game/battery'
 import { beam } from '../game/controls'
+import { ALLY_KINDS, ALLY_ROOMS, allyForce, type AllyKind, type AllyRoom } from '../game/items'
 import { ITEM_SPOTS, type Point } from '../game/level'
 import { LIGHT, guardLight, lightClock, rangeForLight } from '../game/light'
 import { PACE } from '../game/pace'
-import { PACK, pack } from '../game/pack'
+import { GATE, PACK, gate, heldExits, pack } from '../game/pack'
 import { PARAMS, beamBetrayal, brains, guardNoise, type CreatureName } from '../game/perception'
 import { playerPosition } from '../game/senses'
 import { useGame } from '../game/store'
@@ -369,6 +371,138 @@ function PackTab() {
   )
 }
 
+const ALLY_LABELS: [keyof typeof ALLY, string][] = [
+  ['react', 'reacciona a (m)'],
+  ['leash', 'se aleja del puesto hasta (m)'],
+  ['hitTime', 'el golpe llega a los (s)'],
+  ['attackTime', 'duración del golpe (s)'],
+  ['rest', 'descanso tras acertar (s)'],
+  ['strikeAt', 'empieza a golpear a (m)'],
+  ['hitReach', 'el golpe alcanza hasta (m)'],
+  ['missRecover', 'se repone tras fallar (s)'],
+  ['runSpeed', 'velocidad al acercarse (m/s)'],
+  ['walkSpeed', 'velocidad al volver (m/s)'],
+]
+const GATE_LABELS: [keyof typeof GATE, string][] = [
+  ['release', 'fuera de la sala cuenta tras (s)'],
+  ['waitCells', 'esperan a (celdas) de la salida'],
+]
+const ALLY_STATE_LABEL: Record<string, string> = {
+  guardia: 'de guardia',
+  acercandose: 'acercándose',
+  golpeando: 'golpeando',
+  volviendo: 'volviendo',
+  descansando: 'descansando',
+}
+
+function AlliesTab() {
+  const t = now()
+  const s = useGame.getState()
+  const zone = zoneById(ally.room)
+  const here = zoneAt(playerPosition)
+  const restLeft = ally.state === 'descansando' || (ally.state === 'volviendo' && ally.longRest) ? ally.readyAt - t : 0
+  const recover = ally.state === 'volviendo' && !ally.longRest && ally.readyAt > t ? ally.readyAt - t : 0
+  const restart = () => useGame.getState().start()
+  const [, redraw] = useState(0)
+  const force = (k: Partial<typeof allyForce>) => {
+    Object.assign(allyForce, k)
+    redraw((n) => n + 1)
+  }
+  return (
+    <div className="dev-allies">
+      <dl>
+        <dt>aliado</dt>
+        <dd>
+          {ally.kind} · {zone?.label ?? ally.room}
+          {allyForce.kind || allyForce.room ? ' (forzado)' : ''}
+        </dd>
+        <dt>estado</dt>
+        <dd className={allyReady() ? 'dev-yes' : 'dev-warn'}>
+          {ALLY_STATE_LABEL[ally.state]}
+          {ally.target ? ` · ${ally.target}` : ''}
+          {allyReady() ? ' (listo)' : ' (no protege)'}
+        </dd>
+        <dt>descanso restante</dt>
+        <dd>{restLeft > 0 ? `${restLeft.toFixed(1)} de ${ALLY.rest} s` : recover > 0 ? `se repone ${recover.toFixed(1)} s (falló)` : '—'}</dd>
+        <dt>posición</dt>
+        <dd>
+          {pt(ally)} · puesto {pt(ally.post)} · a {Math.hypot(ally.x - ally.post.x, ally.z - ally.post.z).toFixed(2)} m
+        </dd>
+        <dt>golpes</dt>
+        <dd>
+          {ally.hits} derribos · {ally.misses} fallos
+        </dd>
+        <dt>último</dt>
+        <dd>{ally.last || '—'}</dd>
+        <dt>tú</dt>
+        <dd>
+          {here?.label ?? '—'}
+          {here?.id === ally.room ? ' (en su sala)' : ''}
+          {s.hiddenIn !== null ? ', escondido' : ''}
+        </dd>
+        <dt>un enemigo a la vez</dt>
+        <dd className={gate.active ? 'dev-yes' : ''}>{gate.active ? 'activo' : 'no (falta el guardia en la sala o el aliado descansa)'}</dd>
+        <dt>tiene permiso</dt>
+        <dd>{gate.admitted ? `${gate.admitted} (desde hace ${(t - gate.admittedAt).toFixed(1)} s)` : '—'}</dd>
+        <dt>esperan fuera</dt>
+        <dd>
+          {(Object.keys(gate.waiting) as CreatureName[])
+            .map((n) => {
+              const w = gate.waiting[n]!
+              const e = zone?.exits.find((x) => x.id === w.exit)
+              return `${n} → ${e?.label ?? w.exit} ${pt(w.at)}`
+            })
+            .join(' · ') || '—'}
+        </dd>
+        {zone && (
+          <>
+            <dt>salidas tomadas</dt>
+            <dd>
+              {heldExits(zone).size} de {zone.exits.length}
+            </dd>
+          </>
+        )}
+        {NAMES.map((n) => {
+          const b = brains[n]
+          return (
+            <Fragment key={n}>
+              <dt>{n}</dt>
+              <dd>{b ? `${MODE_LABEL[b.mode]} · ${zoneAt(b)?.label ?? '—'}${gate.admitted === n ? ' · con permiso' : gate.waiting[n] ? ' · espera' : ''}` : '—'}</dd>
+            </Fragment>
+          )
+        })}
+      </dl>
+      <div className="dev-sound-row">
+        {([null, ...ALLY_KINDS] as (AllyKind | null)[]).map((k) => (
+          <button key={k ?? 'azar'} type="button" className={`dev-small${allyForce.kind === k ? ' is-active' : ''}`} onClick={() => force({ kind: k })}>
+            {k ?? 'aliado al azar'}
+          </button>
+        ))}
+      </div>
+      <div className="dev-sound-row">
+        {([null, ...ALLY_ROOMS] as (AllyRoom | null)[]).map((r) => (
+          <button key={r ?? 'azar'} type="button" className={`dev-small${allyForce.room === r ? ' is-active' : ''}`} onClick={() => force({ room: r })}>
+            {r ? (zoneById(r)?.label ?? r) : 'sala al azar'}
+          </button>
+        ))}
+      </div>
+      <div className="dev-sound-row">
+        <button type="button" className="dev-small" onClick={restart}>
+          reiniciar la partida
+        </button>
+      </div>
+      <div className="dev-params">
+        {ALLY_LABELS.map(([k, label]) => (
+          <NumberField key={k} label={label} get={() => ALLY[k]} set={(v) => (ALLY[k] = v)} />
+        ))}
+        {GATE_LABELS.map(([k, label]) => (
+          <NumberField key={k} label={label} get={() => GATE[k]} set={(v) => (GATE[k] = v)} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
 const PACE_LABELS: [keyof typeof PACE, string][] = [
   ['sneakSpeed', 'guardia sigilo (m/s)'],
   ['walkSpeed', 'guardia caminar (m/s)'],
@@ -526,6 +660,7 @@ export const DEV_TABS: DevTab[] = [
   { id: 'sonido', label: 'Sonido', render: () => <SoundTab /> },
   { id: 'luz', label: 'Luz', render: () => <LightTab /> },
   { id: 'manada', label: 'Manada', render: () => <PackTab /> },
+  { id: 'aliados', label: 'Aliados', render: () => <AlliesTab /> },
   { id: 'parametros', label: 'Parámetros', render: () => <ParamsTab /> },
   { id: 'registro', label: 'Registro', render: () => <LogTab /> },
 ]

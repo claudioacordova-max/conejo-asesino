@@ -8,6 +8,7 @@ import { isMobileTarget } from './game/target'
 import FpsMeter, { fpsEnabled } from './scene/FpsMeter'
 import GameClock from './scene/GameClock'
 import Player from './scene/Player'
+import Ally from './scene/Ally'
 import CellPickups from './scene/CellPickups'
 import Creature from './scene/Creature'
 import Furniture from './scene/Furniture'
@@ -38,6 +39,10 @@ export default function App() {
           <Creature name="conejo" />
           <Creature name="gato" />
           <Creature name="oso" />
+        </Suspense>
+        {/* After the creatures: within a frame, a creature's own blow resolves before the ally's (game/ally.ts). */}
+        <Suspense fallback={null}>
+          <Ally />
         </Suspense>
         <GameClock />
         <SoundListener />

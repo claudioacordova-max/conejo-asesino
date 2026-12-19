@@ -1,9 +1,10 @@
 import { create } from 'zustand'
+import { resetAlly } from './ally'
 import { pickBattery, stepBattery, toggleLight } from './battery'
 import { resetCombat } from './combat'
 import { resetControls } from './controls'
 import { devEnabled } from './debug'
-import { drawItems } from './items'
+import { drawAlly, drawItems, type AllyKind, type AllyRoom } from './items'
 import { ITEM_SPOTS, KEY_SPOTS } from './level'
 import { resetLight } from './light'
 import { resetPack } from './pack'
@@ -30,6 +31,8 @@ type GameState = {
   knifeSpot: number // another index in KEY_SPOTS: where the knife lies this run
   cellSpots: number[] // indices in ITEM_SPOTS: where this run's batteries lie (never the key's or the knife's)
   cellsTaken: number[] // the ones already picked up
+  allyKind: AllyKind // this run's ally (game/items.ts drawAlly; its live state is in game/ally.ts)
+  allyRoom: AllyRoom
   battery: number // flashlight charge, 0..1 (one battery = BATTERY.seconds of light; game/battery.ts)
   spareCells: number // spare batteries carried
   hasKnife: boolean
@@ -46,6 +49,7 @@ type GameState = {
   pickCell: (spot: number) => void
   hide: (spot: number, seenBy: string[]) => void
   unhide: () => void
+  forgetSeen: (by: string) => void
   setNear: (spot: number | null) => void
   start: () => void
   enterBuilding: () => void
@@ -103,6 +107,8 @@ export const useGame = create<GameState>()((set, get) => ({
   keySpot: 0,
   knifeSpot: 1,
   cellSpots: [],
+  allyKind: 'zorro',
+  allyRoom: 'A1',
   ...freshRun,
   start: () => {
     clearTimeout(caughtTimer)
@@ -111,7 +117,9 @@ export const useGame = create<GameState>()((set, get) => ({
     resetPerception()
     resetPack()
     resetLight()
-    set((s) => ({ screen: 'playing', ...freshRun, ...drawSpots(), run: s.run + 1 }))
+    const ally = drawAlly()
+    resetAlly(ally.allyKind, ally.allyRoom)
+    set((s) => ({ screen: 'playing', ...freshRun, ...drawSpots(), ...ally, run: s.run + 1 }))
   },
   enterBuilding: () => set((s) => (isLive(s) && s.phase === 'street' ? { phase: 'inside' } : {})),
   pickKey: () => set((s) => (isLive(s) && !s.hasKey ? { hasKey: true } : {})),
@@ -130,6 +138,8 @@ export const useGame = create<GameState>()((set, get) => ({
   hide: (spot, seenBy) =>
     set((s) => (isLive(s) && s.phase === 'inside' && s.hiddenIn === null ? { hiddenIn: spot, seenBy } : {})),
   unhide: () => set((s) => (isLive(s) && s.hiddenIn !== null ? { hiddenIn: null, seenBy: [], unhiddenAt: s.elapsed } : {})),
+  // A creature knocked down loses what it saw: getting up, it does not go back to pull the guard out.
+  forgetSeen: (by) => set((s) => (s.seenBy.includes(by) ? { seenBy: s.seenBy.filter((n) => n !== by) } : {})),
   toggleFlashlight: () =>
     set((s) => {
       if (!isLive(s)) return {}

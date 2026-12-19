@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { allyHooks } from '../game/ally'
 import { BATTERY } from '../game/battery'
 import { debugLog } from '../game/debug'
 import { HIDE_SPOTS, lineOfSight, type Point } from '../game/level'
@@ -49,6 +50,8 @@ export type SoundId =
   | 'pila'
   | 'pila-baja'
   | 'pila-agotada'
+  | 'aliado-zarpazo'
+  | 'aliado-embestida'
 
 type PlayArgs = { pitch: number; running: boolean }
 type SoundDef = {
@@ -79,6 +82,24 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
   pila: { label: 'pila, recoger', positional: false, peak: 0.26, play: (k, o, t) => S.battery(k, o, t) },
   'pila-baja': { label: 'batería baja', positional: false, peak: 0.1, play: (k, o, t) => S.batteryLow(k, o, t) },
   'pila-agotada': { label: 'batería agotada', positional: false, peak: 0.12, play: (k, o, t) => S.batteryDead(k, o, t) },
+  // The ally's blow (stage 17): built from the existing synths, nothing that sounds like a creature noticing the
+  // guard. The enemy's fall is its own «herida» voice (it plays when the creature goes down).
+  'aliado-zarpazo': { label: 'aliado, zarpazo', positional: true, peak: 0.6, play: (k, o, t) => S.slash(k, o, t + 0.12) },
+  'aliado-embestida': {
+    label: 'aliado, embestida',
+    positional: true,
+    peak: 0.4,
+    play: (k, o, t) => {
+      // Three quick, heavy cardboard steps, then the rush of air at the impact.
+      for (const [dt, p] of [
+        [0, 0.8],
+        [0.13, 0.75],
+        [0.24, 0.7],
+      ])
+        S.creatureStep(k, o, t + dt, p, true)
+      S.slash(k, o, t + 0.36)
+    },
+  },
 }
 
 const AMBIENCE_LEVEL = 0.05 // building hum and fluorescent buzz: well under the sneaking steps' peak
@@ -379,6 +400,10 @@ export function initAudio() {
       (n) => n !== name && brains[n] && brains[n].mode !== 'sleep' && brains[n].mode !== 'stun',
     )
     if (others && takeCall(name, now)) playSound('aviso', { at, creature: name })
+  }
+  // The ally's blow (game/ally.ts): the swipe or the charge, from where it stands.
+  allyHooks.onStrike = (kind, at) => {
+    playSound(kind === 'zorro' ? 'aliado-zarpazo' : 'aliado-embestida', { at, origin: kind })
   }
 
   // Game events from the store.

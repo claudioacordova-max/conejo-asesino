@@ -26,16 +26,24 @@ export const stab = {
   cooldownUntil: 0, // elapsed time when the next stab is allowed
 }
 
-/** Creatures knocked down, until the elapsed time given. */
+/** Creatures knocked down, until the elapsed time given, and by whom. */
 export const stunnedUntil: Partial<Record<CreatureName, number>> = {}
+export const stunnedBy: Partial<Record<CreatureName, 'guardia' | 'aliado'>> = {}
 
 export const isStunned = (name: CreatureName, now: number) => (stunnedUntil[name] ?? -Infinity) > now
+
+/** The ally's blow (game/ally.ts): the same knock-down as the knife (GAME.md, «Aliados»). */
+export function allyKnockDown(name: CreatureName, now: number) {
+  stunnedUntil[name] = now + STUN_TIME
+  stunnedBy[name] = 'aliado'
+}
 
 export function resetCombat() {
   stab.startedAt = -Infinity
   stab.resolved = true
   stab.cooldownUntil = 0
   for (const k of Object.keys(stunnedUntil)) delete stunnedUntil[k as CreatureName]
+  for (const k of Object.keys(stunnedBy)) delete stunnedBy[k as CreatureName]
 }
 
 export function stabbing(now: number) {
@@ -79,6 +87,7 @@ export function updateStab(now: number) {
     const dot = d < 0.3 ? 1 : ((c.x - playerPosition.x) * fx + (c.z - playerPosition.z) * fz) / d
     if (dot < STAB_ARC) continue
     stunnedUntil[n] = now + STUN_TIME
+    stunnedBy[n] = 'guardia'
     hit = true
   }
   stab.cooldownUntil = hit ? stab.startedAt + STAB_TIME : now + MISS_COOLDOWN

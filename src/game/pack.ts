@@ -1,6 +1,7 @@
+import { allyStatus } from './ally'
 import { pathCells, stepToward } from './chase'
 import { debugLog } from './debug'
-import { CELL, cellAt, cellCenter, walkableNeighbors, worldToCell, type Cell, type Point } from './level'
+import { CELL, COLS, ROWS, cellAt, cellCenter, walkableNeighbors, worldToCell, type Cell, type Point } from './level'
 import { PARAMS, brains, modeHooks, setMode, startSearch, type Brain, type CreatureName, type Role } from './perception'
 import {
   DOOR_WATCH,
@@ -10,6 +11,7 @@ import {
   isExitCell,
   randomCellIn,
   zoneAt,
+  zoneById,
   zoneOfCell,
   type Exit,
   type Zone,
@@ -35,6 +37,8 @@ import {
 //   patrols prefer zones nobody else is in or heading to.
 //   Hidden and unseen: after searching, the creatures near the hiding place walk off to different far zones (a window
 //   to slip out); the bear and the cat check only one hiding place of their kind per hide (the nearest they pass).
+//   The ally's room (stage 17, rule «Aliados»; see the gate below): while the ally is ready and the guard is in its
+//   room, one standing enemy at a time may be in it; the others wait outside, never closing every exit.
 
 export const PACK = {
   forget: 10, // s without seeing the guard before the shared sighting expires (diseñador)
@@ -108,6 +112,7 @@ export function resetPack() {
   pack.hide = null
   pack.checked = {}
   pack.lastTick = -1
+  clearGate()
 }
 
 export type PackContext = {
@@ -168,6 +173,7 @@ export function packTick(ctx: PackContext) {
     pack.hide = null
     pack.checked = {}
   }
+  gateTick(ctx)
 
   const awake = awakeNames()
   const seers = awake.filter((n) => brains[n]!.mode === 'hunt' && brains[n]!.sees)
@@ -257,6 +263,7 @@ export function packTick(ctx: PackContext) {
   }
   if (forced || now - pack.lastAssign >= PACK.assignEvery) assignRoles(ctx)
   updateBlockers(now)
+  if (gate.active) keepFair(zoneById(gate.zone)!) // the deal may have taken an exit: still one free
 }
 
 function lose(now: number, s: Sighting, why: string) {
@@ -320,6 +327,11 @@ export function assignRoles(ctx: PackContext) {
   let hunterExit: Exit | null = null
   if (zone && exits.length && zoneAt(b(hunter)) !== zone)
     hunterExit = minBy(exits, (e) => pathCells(e.post, b(hunter)) + pathCells(e.post, P))
+  // In the ally's room a hunter held outside comes in (later) by the exit it waits at, not by another one.
+  if (zone && gate.active && gate.zone === zone.id && hunter !== gate.admitted) {
+    const w = gate.waiting[hunter]
+    if (w) hunterExit = exits.find((e) => e.id === w.exit) ?? hunterExit
+  }
   pack.hunterExit = hunterExit?.id ?? null
 
   const route = predictRoute(P, s, ctx.objective, ctx.hasKey)
@@ -362,9 +374,11 @@ export function assignRoles(ctx: PackContext) {
           .filter((o) => Number.isFinite(o.cost))
 
   // Fairness: the exits taken (the hunter's way in, cutters on an exit, blockers) never close every exit.
+  // In the ally's room the creatures waiting outside (gate) hold their exits too.
+  const waitingExits = gate.active && zone && gate.zone === zone.id ? Object.values(gate.waiting).map((w) => w!.exit) : []
   const fair = (picks: Pick[]) => {
     if (single) return picks.every((p) => p.role !== 'bloqueadora')
-    const closed = new Set<string>()
+    const closed = new Set<string>(waitingExits)
     if (hunterExit) closed.add(hunterExit.id)
     for (const p of picks) if (p.exit) closed.add(p.exit.id)
     return closed.size < exits.length
@@ -632,6 +646,8 @@ export function patrolGoal(name: CreatureName, pos: Point, hasKey: boolean, now:
     const zg = o.goal ? zoneAt(o.goal) : undefined
     if (zg) taken.add(zg.id)
   }
+  // The ally's room while only one enemy may be in it: the others patrol elsewhere.
+  if (gate.active && gate.zone && gate.admitted !== name) taken.add(gate.zone)
   const h = pack.hide
   if (h) for (const z of Object.values(h.left)) if (z) taken.add(z) // the zones the others walked off to
   if (h && !h.left[name] && pathCells(pos, h.entry) <= PACK.leaveCells) {
@@ -656,4 +672,318 @@ export function patrolGoal(name: CreatureName, pos: Point, hasKey: boolean, now:
 export function searchGoal(b: Brain, rnd: () => number = Math.random): Point | null {
   const z = ZONES.find((zz) => zz.id === b.searchZone)
   return z ? randomCellIn(z, rnd) : null
+}
+
+// ---- The ally's room: one enemy at a time (stage 17) -----------------------------------------------------------------
+//
+// GAME.md, rule «Aliados»: with the ally ready and the guard in its room, a single enemy comes in at a time; the others
+// wait outside and at least one exit always stays free. While the ally rests, the next one comes in.
+//   Active: the ally is ready (ally.ts, allyStatus.holds) and the guard is in its room (hidden there too). It switches
+//   off GATE.release s after the guard leaves (stepping in and out of a doorway does not flicker it), and at once when
+//   the ally strikes home and rests.
+//   Admission: one standing enemy holds the pass. When the gate switches on with several inside, the one most engaged
+//   with the guard keeps it (hunting and seeing the guard, then hunting or pulling the guard out, then suspicious, then
+//   searching, then patrolling; ties: the closest to the guard by path): the ally faces that one, the others walk out.
+//   With nobody admitted, the first one that heads in (its goal is in the room, or its way crosses it) takes the pass.
+//   The pass is freed when its holder is knocked down (knife or ally) or has been outside, not heading in, for
+//   GATE.release s.
+//   The others: whatever their mode or role (hunting, cutting, blocking, suspicious, searching, patrolling, pulling the
+//   guard out), when their goal is in the room they go to a waiting cell outside instead; when only their way crosses
+//   it they go round it if they can. A waiting cell lies GATE.waitCells cells by path beyond one exit (in
+//   maintenance, its only exit, PACK.singleExitGap cells: the same ring the pack already keeps), never on a doorway,
+//   apart from the other waiters, and the exits held (the hunter's way in, blockers, waiters) never close every exit:
+//   a waiter that would close the last one shares an exit that is already held. Waiting there they stand and watch the
+//   room; a suspicious one checks around where it stands, a patrolling one picks a patrol goal elsewhere.
+//   Without the ally in the guard's zone nothing here runs and the pack behaves as before.
+
+export const GATE = {
+  release: 1, // s outside the room before the guard (or the enemy holding the pass) counts as gone
+  waitCells: 3, // cells by path from an exit to the waiting cell (3-exit rooms; maintenance uses PACK.singleExitGap)
+}
+
+export type Waiting = { exit: string; at: Point; cell: Cell }
+
+export const gate = {
+  active: false,
+  zone: null as string | null,
+  admitted: null as CreatureName | null,
+  admittedAt: 0,
+  holderOutSince: null as number | null,
+  guardOutSince: null as number | null,
+  waiting: {} as Partial<Record<CreatureName, Waiting>>,
+  entries: 0, // times a creature took the pass (developer mode)
+}
+
+function clearGate() {
+  gate.active = false
+  gate.zone = null
+  gate.admitted = null
+  gate.admittedAt = 0
+  gate.holderOutSince = null
+  gate.guardOutSince = null
+  gate.waiting = {}
+}
+
+const standing = (n: CreatureName) => {
+  const b = brains[n]
+  return !!b && b.mode !== 'sleep' && b.mode !== 'stun'
+}
+const inZone = (p: Point | null | undefined, z: Zone) => !!p && zoneAt(p) === z
+
+/** Runs once per frame from packTick: switches the gate and frees or hands over the pass. */
+function gateTick(ctx: PackContext) {
+  const { now } = ctx
+  const zone = zoneById(allyStatus.room)
+  const guardIn = !!zone && zoneAt(ctx.hideEntry ?? ctx.player) === zone
+  if (guardIn) gate.guardOutSince = null
+  else if (gate.guardOutSince === null) gate.guardOutSince = now
+  const want = !!zone && allyStatus.holds && (guardIn || (gate.active && now - gate.guardOutSince! < GATE.release))
+  if (!want) {
+    if (gate.active)
+      debugLog(now, () => (allyStatus.holds ? 'saliste de la sala del aliado: entran todas' : 'el aliado descansa: entra la siguiente'))
+    clearGate()
+    return
+  }
+  if (!gate.active) {
+    gate.active = true
+    gate.zone = zone.id
+    gate.admitted = null
+    gate.waiting = {}
+    const inside = NAMES.filter((n) => standing(n) && inZone(brains[n], zone))
+    if (inside.length) {
+      const keep = pickHolder(inside, ctx.player)
+      admit(keep, now, inside.length > 1 ? `se queda en ${zone.label} (la que más te tenía encima); ${inside.filter((n) => n !== keep).join(' y ')} salen a esperar` : `ya estaba en ${zone.label}: tiene el paso`)
+    }
+    debugLog(now, () => `aliado listo y estás en ${zone.label}: entra un enemigo a la vez`)
+  }
+  // The holder: freed when down, or after a while outside without heading back in.
+  const h = gate.admitted
+  if (h) {
+    const b = brains[h]
+    if (!standing(h)) {
+      gate.admitted = null
+      debugLog(now, () => `${h}: en el suelo, suelta el paso`)
+    } else if (!inZone(b, zone) && !inZone(b!.goal, zone)) {
+      gate.holderOutSince ??= now
+      if (now - gate.holderOutSince >= GATE.release) {
+        gate.admitted = null
+        debugLog(now, () => `${h}: salió de ${zone.label}, suelta el paso`)
+      }
+    } else gate.holderOutSince = null
+  }
+  if (!gate.admitted) {
+    const inside = NAMES.filter((n) => standing(n) && inZone(brains[n], zone))
+    if (inside.length) admit(pickHolder(inside, ctx.player), now, `toma el paso en ${zone.label}`)
+  }
+  for (const n of NAMES) if (gate.waiting[n] && (n === gate.admitted || !standing(n))) delete gate.waiting[n]
+  keepFair(zone)
+}
+
+const ENGAGE: Record<string, number> = { hunt: 0, reveal: 1, suspect: 2, search: 3, patrol: 4 }
+function pickHolder(inside: CreatureName[], player: Point): CreatureName {
+  const rank = (n: CreatureName) => {
+    const b = brains[n]!
+    return (b.mode === 'hunt' && b.sees ? -1 : (ENGAGE[b.mode] ?? 5)) * 1000 + pathCells(b, player)
+  }
+  return minBy(inside, rank)
+}
+
+function admit(n: CreatureName, now: number, why: string) {
+  gate.admitted = n
+  gate.admittedAt = now
+  gate.holderOutSince = null
+  gate.entries++
+  delete gate.waiting[n]
+  debugLog(now, () => `${n}: ${why}`)
+}
+
+/** Whether a creature is held out of the ally's room right now (no blow, no pulling the guard out). */
+export function gateHolds(name: CreatureName): boolean {
+  return gate.active && gate.admitted !== name
+}
+
+export type GateStep = {
+  step: Point // where to head this frame (a neighbouring cell centre, or the target itself)
+  waiting: Waiting | null // null: only going round the room
+  look: Point // where to watch from the waiting cell
+}
+
+/**
+ * The gate for one creature this frame, given where its mode wants it to go. Null: no change (the gate is off, the
+ * creature holds the pass, or its way does not touch the room). Otherwise the step to take instead: round the room, or
+ * to its waiting cell. Taking the pass happens here too, for the first one that heads in.
+ */
+export function gateGoal(name: CreatureName, pos: Point, goal: Point, now: number): GateStep | null {
+  if (!gate.active || gate.admitted === name) return null
+  const zone = zoneById(gate.zone)
+  if (!zone) return null
+  const inside = inZone(pos, zone)
+  const goalIn = inZone(goal, zone)
+  if (!inside && !goalIn) {
+    // Only the way crosses the room: go round it while the usual way would cross it (the whole way, not just the next
+    // step, or a creature would swing between the two routes at a corner).
+    if (!pathCrosses(zone, pos, goal)) return null
+    const round = avoidStep(zone, pos, goal)
+    if (round) return { step: round, waiting: null, look: goal }
+  }
+  if (!gate.admitted && standing(name)) {
+    admit(name, now, `entra a ${zone.label} (tiene el paso)`)
+    return null
+  }
+  const w = gate.waiting[name] ?? assignWait(name, pos, zone)
+  if (!w) return null // no waiting cell at all (not on this map): behave as before
+  const step = inside ? (stepToward(pos, w.at) ?? w.at) : (avoidStep(zone, pos, w.at) ?? stepToward(pos, w.at) ?? w.at)
+  return { step, waiting: w, look: zone.anchor }
+}
+
+/** The exits held right now in the ally's room: the hunter's way in, blockers, and waiters. */
+export function heldExits(zone: Zone): Set<string> {
+  const s = new Set<string>()
+  const mine = (id: string) => id.startsWith(`${zone.id}:`) // the pack's deal may still be about the zone before
+  if (pack.sighting && !pack.sighting.lost) for (const e of pack.closedExits) if (mine(e)) s.add(e)
+  for (const w of Object.values(gate.waiting)) if (w && mine(w.exit)) s.add(w.exit)
+  return s
+}
+
+/** Picks a waiting exit and cell for a creature, keeping at least one exit free. */
+function assignWait(name: CreatureName, pos: Point, zone: Zone, forbid?: string): Waiting | null {
+  const exits = zone.exits
+  if (!exits.length) return null
+  const held = heldExits(zone)
+  const mine = gate.waiting[name]?.exit
+  if (mine) held.delete(mine)
+  const inside = inZone(pos, zone)
+  const used = Object.entries(gate.waiting)
+    .filter(([n]) => n !== name)
+    .map(([, w]) => w!.cell)
+  const opts = exits
+    .filter((e) => e.id !== forbid)
+    .map((e) => {
+      const cell = waitCell(zone, e, used)
+      if (!cell) return null
+      const at = at_(cell)
+      const cost = inside ? pathCells(pos, at) : avoidCells(zone, pos, at)
+      return Number.isFinite(cost) ? { e, cell, at, cost } : null
+    })
+    .filter((o): o is { e: Exit; cell: Cell; at: Point; cost: number } => !!o)
+    .sort((a, b) => a.cost - b.cost)
+  if (!opts.length) return null
+  const fairWith = (id: string) => exits.length <= 1 || new Set([...held, id]).size < exits.length
+  const pick = opts.find((o) => fairWith(o.e.id)) ?? opts.find((o) => held.has(o.e.id)) ?? opts[0]
+  const w = { exit: pick.e.id, at: pick.at, cell: pick.cell }
+  gate.waiting[name] = w
+  debugLog(pack.lastTick, () => `${name}: espera fuera de ${zone.label}, ${pick.e.label} (${PACK_FMT(pick.at)})`)
+  return w
+}
+const at_ = (c: Cell) => cellCenter(c.col, c.row)
+const PACK_FMT = (p: Point) => `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`
+
+/** A waiter whose exit closes the last free one moves to an exit already held. */
+function keepFair(zone: Zone) {
+  if (zone.exits.length <= 1) return
+  const held = heldExits(zone)
+  if (held.size < zone.exits.length) return
+  const closed = new Set(pack.sighting && !pack.sighting.lost ? pack.closedExits.filter((id) => id.startsWith(`${zone.id}:`)) : [])
+  // The waiter alone at an exit nobody else holds.
+  for (const n of NAMES) {
+    const w = gate.waiting[n]
+    if (!w || closed.has(w.exit)) continue
+    if (Object.entries(gate.waiting).some(([m, o]) => m !== n && o!.exit === w.exit)) continue
+    const b = brains[n]
+    if (!b) continue
+    assignWait(n, b, zone, w.exit)
+    if (heldExits(zone).size < zone.exits.length) return
+  }
+}
+
+/**
+ * A waiting cell beyond exit `e`: outside the room, not on a doorway, GATE.waitCells (maintenance: PACK.singleExitGap)
+ * cells from the exit by a path that does not cross the room, at least as far from the room's other exits, and not
+ * next to another waiter. Falls back to one cell further, then one closer (never under 2).
+ */
+function waitCell(zone: Zone, e: Exit, used: Cell[]): Cell | null {
+  const gap = zone.exits.length <= 1 ? PACK.singleExitGap : GATE.waitCells
+  const field = avoidField(zone, e.postCell)
+  for (const want of [gap, gap + 1, gap - 1, gap + 2].filter((g) => g >= 2)) {
+    const cands: Cell[] = []
+    for (let row = 0; row < ROWS; row++)
+      for (let col = 0; col < COLS; col++) {
+        if (field[row * COLS + col] !== want) continue
+        const c = { col, row }
+        if (cellAt(col, row) === 'D' || isExitCell(c)) continue
+        if (zone.exits.some((o) => o !== e && cellsToExit(o, c) < want)) continue
+        if (used.some((u) => manhattan(u, c) <= 1)) continue
+        cands.push(c)
+      }
+    if (cands.length) {
+      // The one most in line with the exit (closest to its post as the crow flies): out of the way of side passages.
+      const p = e.post
+      return minBy(cands, (c) => Math.hypot(at_(c).x - p.x, at_(c).z - p.z) * 10 + c.col * 0.001 + c.row * 0.0001)
+    }
+  }
+  return null
+}
+
+// Grid distances that do not cross a zone (its cells and its doorways), seeded at a cell (which may be in the zone).
+const avoidFields = new Map<string, Float32Array>()
+function avoidField(zone: Zone, seed: Cell): Float32Array {
+  const k = `${zone.id}:${seed.row * COLS + seed.col}`
+  const cached = avoidFields.get(k)
+  if (cached) return cached
+  const f = new Float32Array(ROWS * COLS).fill(Infinity)
+  f[seed.row * COLS + seed.col] = 0
+  const q: Cell[] = [seed]
+  for (let h = 0; h < q.length; h++) {
+    const c = q[h]
+    const d = f[c.row * COLS + c.col] + 1
+    for (const n of walkableNeighbors(c.col, c.row)) {
+      const i = n.row * COLS + n.col
+      if (f[i] <= d || zoneOfCell(n) === zone) continue
+      f[i] = d
+      q.push(n)
+    }
+  }
+  avoidFields.set(k, f)
+  if (avoidFields.size > 48) avoidFields.delete(avoidFields.keys().next().value!)
+  return f
+}
+
+/** Whether the usual grid way from `from` to `to` passes through the zone. */
+function pathCrosses(zone: Zone, from: Point, to: Point): boolean {
+  let p = from
+  for (let i = 0; i < ROWS * 2; i++) {
+    const t = stepToward(p, to)
+    if (!t) return false
+    if (inZone(t, zone)) return true
+    if (Math.hypot(t.x - to.x, t.z - to.z) < 1e-3 || Math.hypot(t.x - p.x, t.z - p.z) < 1e-3) return false
+    p = t
+  }
+  return false
+}
+
+/** Steps from `from` to `to` without crossing the zone (Infinity if there is no such way). */
+function avoidCells(zone: Zone, from: Point, to: Point): number {
+  const t = worldToCell(to.x, to.z)
+  const c = worldToCell(from.x, from.z)
+  return avoidField(zone, t)[c.row * COLS + c.col]
+}
+
+/** The next step toward `to` that keeps out of the zone, or null when there is no such way. */
+function avoidStep(zone: Zone, from: Point, to: Point): Point | null {
+  const t = worldToCell(to.x, to.z)
+  const f = avoidField(zone, t)
+  const c = worldToCell(from.x, from.z)
+  const here = f[c.row * COLS + c.col]
+  if (!Number.isFinite(here)) return null
+  if (here <= 1) return to
+  let best: Point | null = null
+  let bestD = here
+  for (const n of walkableNeighbors(c.col, c.row)) {
+    const d = f[n.row * COLS + n.col]
+    if (d < bestD) {
+      bestD = d
+      best = cellCenter(n.col, n.row)
+    }
+  }
+  return best
 }

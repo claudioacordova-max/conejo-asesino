@@ -1,26 +1,14 @@
 import { useAnimations, useGLTF } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import {
-  AdditiveBlending,
-  CircleGeometry,
-  Group,
-  LoopOnce,
-  Mesh,
-  MeshBasicMaterial,
-  Object3D,
-  PlaneGeometry,
-  Quaternion,
-  Vector3,
-  type AnimationAction,
-} from 'three'
+import { Group, LoopOnce, Mesh, type AnimationAction } from 'three'
 import { clipPhase, crossedHalf } from '../audio/cues'
 import { creatureStep } from '../audio/engine'
 import { randomWalkable, stepToward } from '../game/chase'
-import { ATTACK_HIT_TIME, ATTACK_REACH, ATTACK_START, isStunned } from '../game/combat'
+import { ATTACK_HIT_TIME, ATTACK_REACH, ATTACK_START, isStunned, stunnedBy } from '../game/combat'
 import { debugLog } from '../game/debug'
 import { ENTRANCE, HIDE_SPOTS, KEY_SPOTS, cellCenter, lineOfSight, type HideKind, type Point } from '../game/level'
-import { pack, packTick, patrolGoal, searchGoal } from '../game/pack'
+import { gateGoal, gateHolds, pack, packTick, patrolGoal, searchGoal } from '../game/pack'
 import {
   PARAMS,
   brains,
@@ -34,8 +22,8 @@ import {
 } from '../game/perception'
 import { CHECK_RADIUS, creatures, playerPosition } from '../game/senses'
 import { isLive, useGame } from '../game/store'
+import { addGlowingEyes, type Eye } from './eyes'
 import { lightenSteel } from './knife'
-import { glowTexture } from './textures'
 
 // Creatures modelled in Blender (art-source/<name>/build_<name>.py). Each waits in its room, then patrols the building
 // along the grid paths (game/chase.ts). What they see and hear, and the alert modes, are in game/perception.ts:
@@ -100,7 +88,6 @@ const positions = creatures
 // in model space (glTF: x across, y up, z = front), about 1 cm in front of the crumpled face's most forward point
 // (measured on the GLB vertices around each eye: rabbit 0.093, cat 0.096, bear 0.152).
 // Agent's choice (provisional): a dim ember red, not fogged, so they read across a dark room without shouting.
-type Eye = { x: number; y: number; z: number; w: number; h: number; round: boolean }
 const EYES: Record<CreatureName, Eye[]> = {
   // Horizontal rectangles 0.1 x 0.05 at x ±0.1, z = 1.64 + 0.62 * 0.53 (face at y -0.08 in Blender).
   conejo: [-1, 1].map((s) => ({ x: s * 0.1, y: 1.969, z: 0.104, w: 0.08, h: 0.034, round: false })),
@@ -112,54 +99,7 @@ const EYES: Record<CreatureName, Eye[]> = {
   // Big sleepy eyes (r 0.094) with a drooping lid: the glow sits in the lower half, under the lid.
   oso: [-1, 1].map((s) => ({ x: s * 0.158, y: 1.915, z: 0.163, w: 0.11, h: 0.045, round: true })),
 }
-const EYE_COLOR = '#ff5a3a'
-const EYE_OPACITY = 0.75
-const EYE_HALO_OPACITY = 0.16
-const eyeGeo = { round: new CircleGeometry(0.5, 16), flat: new PlaneGeometry(1, 1) }
-let eyeMats: { core: MeshBasicMaterial; halo: MeshBasicMaterial } | null = null
-const eyeMaterials = () =>
-  (eyeMats ??= {
-    core: new MeshBasicMaterial({ color: EYE_COLOR, transparent: true, opacity: EYE_OPACITY, fog: false, depthWrite: false }),
-    halo: new MeshBasicMaterial({
-      map: glowTexture(),
-      color: EYE_COLOR,
-      transparent: true,
-      opacity: EYE_HALO_OPACITY,
-      blending: AdditiveBlending,
-      fog: false,
-      depthWrite: false,
-    }),
-  })
-
-/** Hangs the glowing eyes on the head bone, once per model (the scene must still be in its rest pose). */
-function addGlowingEyes(scene: Object3D, name: CreatureName) {
-  if (scene.userData.eyes) return
-  const head = scene.getObjectByName('head')
-  if (!head) return
-  scene.userData.eyes = true
-  scene.updateMatrixWorld(true)
-  const mats = eyeMaterials()
-  // Facing the model's front (+z): the bone's world rotation undone, the model's applied.
-  const facing = head.getWorldQuaternion(new Quaternion()).invert().multiply(scene.getWorldQuaternion(new Quaternion()))
-  for (const e of EYES[name]) {
-    const at = head.worldToLocal(scene.localToWorld(new Vector3(e.x, e.y, e.z)))
-    const core = new Mesh(e.round ? eyeGeo.round : eyeGeo.flat, mats.core)
-    core.scale.set(e.w, e.h, 1)
-    const halo = new Mesh(eyeGeo.flat, mats.halo)
-    halo.scale.set(e.w * 3, e.h * 3.5, 1)
-    halo.position.z = -0.002
-    const eye = new Group()
-    eye.add(halo, core)
-    eye.position.copy(at)
-    eye.quaternion.copy(facing)
-    eye.renderOrder = 2
-    for (const m of [core, halo]) {
-      m.frustumCulled = false
-      m.renderOrder = 2
-    }
-    head.add(eye)
-  }
-}
+const EYE_LOOK = { color: '#ff5a3a', opacity: 0.75, halo: 0.16 } // shared code in ./eyes
 
 const url = (name: CreatureName) => `/models/${name}.glb`
 
@@ -179,7 +119,7 @@ export default function Creature({ name }: { name: CreatureName }) {
       if ((o as Mesh).isMesh) o.frustumCulled = false
     })
     lightenSteel(scene) // the rabbit's knife
-    addGlowingEyes(scene, name)
+    addGlowingEyes(scene, EYES[name], EYE_LOOK)
   }, [scene, name])
 
   useEffect(() => {
@@ -254,8 +194,12 @@ export default function Creature({ name }: { name: CreatureName }) {
     const now = state.elapsed
     if (isStunned(name, now)) {
       if (brain.mode !== 'stun') {
-        brain.lastKnown = { x: playerPosition.x, z: playerPosition.z } // it knows where the stab came from
-        setMode(name, brain, 'stun', now, 'derribada')
+        // Stabbed: it knows where the stab came from. Knocked down by the ally: it only knows where it fell.
+        brain.lastKnown = stunnedBy[name] === 'aliado' ? { x: p.x, z: p.z } : { x: playerPosition.x, z: playerPosition.z }
+        // setMode cancels a wind-up in progress (windupAt) and its goal; it also forgets seeing the guard hide, so
+        // nothing is pending when it gets up (no blow, no going back to pull the guard out).
+        setMode(name, brain, 'stun', now, stunnedBy[name] === 'aliado' ? 'derribada por el aliado' : 'derribada')
+        state.forgetSeen(name)
       }
       brain.meter = 0
       brain.sees = false
@@ -288,6 +232,8 @@ export default function Creature({ name }: { name: CreatureName }) {
     // Hiding places: one that saw the guard get in pulls them out. The bear and the cat check their kind of hiding
     // place when they pass close, but only one per hide (the nearest they pass), so a hide is never a dead end.
     const kind = CHECKS[name]
+    // The ally's room: while it is ready and the guard is in it, one enemy at a time (game/pack.ts, gate).
+    const heldOut = gateHolds(name)
     if (spot) {
       if (brain.mode !== 'reveal' && state.seenBy.includes(name)) {
         brain.lastKnown = { ...spot.entry }
@@ -326,7 +272,7 @@ export default function Creature({ name }: { name: CreatureName }) {
         }
         return
       }
-      if (!spot && d < ATTACK_START && lineOfSight(p, playerPosition)) {
+      if (!spot && !heldOut && d < ATTACK_START && lineOfSight(p, playerPosition)) {
         brain.windupAt = now
         brain.speed = 0
         g.rotation.y = Math.atan2(dxp, dzp)
@@ -336,7 +282,8 @@ export default function Creature({ name }: { name: CreatureName }) {
       // Pack roles: cutters, blockers and the door watch go to their posts and wait there watching; the hunter goes to
       // the last point as before.
       if (brain.roleGoal && !brain.sees) {
-        if (Math.hypot(brain.roleGoal.x - p.x, brain.roleGoal.z - p.z) < STAND) {
+        // (Not when that post is in the ally's room and another enemy holds the pass: it waits outside instead.)
+        if (Math.hypot(brain.roleGoal.x - p.x, brain.roleGoal.z - p.z) < STAND && !gateGoal(name, p, brain.roleGoal, now)) {
           stand(brain.lookAt, delta)
           return
         }
@@ -344,7 +291,7 @@ export default function Creature({ name }: { name: CreatureName }) {
       } else goal = brain.lastKnown ?? playerPosition
     } else if (brain.mode === 'reveal' && spot) {
       speed = cfg.speed
-      if (Math.hypot(spot.entry.x - p.x, spot.entry.z - p.z) < REVEAL_REACH) {
+      if (!heldOut && Math.hypot(spot.entry.x - p.x, spot.entry.z - p.z) < REVEAL_REACH) {
         g.rotation.y = Math.atan2(spot.prop.x - p.x, spot.prop.z - p.z)
         state.caught(name)
         return
@@ -369,7 +316,16 @@ export default function Creature({ name }: { name: CreatureName }) {
     }
     brain.goal = goal
 
-    const target = stepToward(p, goal)
+    // Held out of the ally's room: round it, or to a waiting cell outside, where it stands and watches the room.
+    const gated = gateGoal(name, p, goal, now)
+    if (gated?.waiting && Math.hypot(gated.waiting.at.x - p.x, gated.waiting.at.z - p.z) < STAND) {
+      if (brain.mode === 'suspect') startSearch(name, brain, gated.waiting.at, now, 'espera fuera de la sala del aliado; revisa aquí')
+      else if (brain.mode === 'patrol' || brain.mode === 'search') brain.goal = null // picks a goal elsewhere
+      stand(gated.look, delta)
+      return
+    }
+
+    const target = gated ? gated.step : stepToward(p, goal)
     if (!target) {
       // No way there (it should not happen on this map): look around where it stands instead.
       if (brain.mode === 'hunt' || brain.mode === 'suspect') startSearch(name, brain, p, now, 'no puede llegar, busca aquí')
