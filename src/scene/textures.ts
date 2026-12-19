@@ -328,6 +328,6 @@ export function signTexture(text: string) {
     g.font = '700 46px Georgia, "Times New Roman", serif'
     g.textAlign = 'center'
     g.textBaseline = 'middle'
-    g.fillText(text, w / 2, h / 2 + 2)
+    g.fillText(text, w / 2, h / 2 + 2, w - 48) // squeezed if the device's font is wider than the board
   })
 }

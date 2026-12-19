@@ -5,6 +5,12 @@ import {
   Group,
   LoopOnce,
   Object3D,
+  AdditiveBlending,
+  ConeGeometry,
+  DoubleSide,
+  LoopRepeat,
+  Mesh as ThreeMesh,
+  MeshBasicMaterial,
   PointLight,
   Quaternion,
   SpotLight,
@@ -20,12 +26,14 @@ import { Control } from '../game/input'
 import { beamFactor } from '../game/battery'
 import { HIDE_SPOTS, ITEM_SPOTS, KEY_SPOTS, START, cameraBlocked, collideCircle, hasEntered, isOutside } from '../game/level'
 import { devEnabled } from '../game/debug'
+import { DANCE_SPOT, danceClip, danceTime, defeatFall, ending, endingFx, guardVictory, orbitShot } from '../game/ending'
 import { lightClock, updateGuardLight } from '../game/light'
 import { paceFor, speedFor, type HeldPace, type Pace } from '../game/pace'
 import { guardNoise, updateGuardNoise } from '../game/perception'
 import { nearestHideSpot, playerPosition } from '../game/senses'
 import { entranceClosed, isLive, useGame } from '../game/store'
 import { useKnife } from './knife'
+import { beamTexture } from './textures'
 
 // Security guard (Blender model, art-source/guardia/build_guardia.py) with a third-person camera that orbits it.
 // Movement is camera-relative: pushing the joystick forward walks away from the camera. The push picks one of
@@ -62,6 +70,9 @@ const BEAM_DECAY = 1.1
 // nearby walls and doors still read, very dark, in the ambient light. Only the intensity changes (no recompiles).
 const FILL_ON = 2.6
 const FILL_OFF = 0.7
+const FILL_AT = new Vector3(0, 2.5, -0.2)
+// The victory dance: the same light comes round with the camera, so the guard never dances as a dark silhouette.
+const FILL_DANCE = 13
 const KEY_PICK_RADIUS = 1.3 // m from the key, the knife or a battery
 // Hidden view: under a desk the eye is low, looking out from under the top; in a wardrobe it looks out through the
 // door's slats. The look drag turns the view at most this far either side of straight out.
@@ -137,6 +148,7 @@ export default function Player() {
   useLayoutEffect(() => {
     body.current?.position.set(START.x, 0, START.z)
     body.current?.rotation.set(0, START.facing, 0)
+    if (body.current) body.current.rotation.order = 'YXZ' // the defeat lays the body back about its own x axis
     playerPosition.x = START.x
     playerPosition.z = START.z
     snapCamera.current = true
@@ -151,6 +163,37 @@ export default function Player() {
     const delta = Math.min(rawDelta, 0.1)
     const state = useGame.getState()
     const closed = entranceClosed(state)
+
+    // The endings (game/ending.ts): the scripted guard; the camera is src/scene/Ending.tsx's.
+    if (ending.kind) {
+      motion.showBody = true
+      lastPace = 'quieto'
+      updateGuardNoise('quieto', 0, 0)
+      if (ending.kind === 'victoria') {
+        const pose = guardVictory(ending.t)
+        player.position.set(pose.x, 0, pose.z)
+        player.rotation.set(0, pose.facing, 0)
+        motion.speed = pose.speed
+      } else {
+        const fall = defeatFall(ending.t)
+        player.rotation.x = -fall.tilt
+        player.position.y = fall.lift
+        motion.speed = 0
+      }
+      motion.facing = player.rotation.y
+      playerPosition.x = player.position.x
+      playerPosition.z = player.position.z
+      if (fill.current) {
+        const dance = danceTime(ending.t)
+        if (dance !== null) {
+          const { pos } = orbitShot(dance)
+          fill.current.position.set((pos.x - DANCE_SPOT.x) * 0.5, 2, (pos.z - DANCE_SPOT.z) * 0.5) // the body faces 0: local = world
+        } else fill.current.position.copy(FILL_AT)
+        fill.current.intensity += ((dance !== null ? FILL_DANCE : FILL_ON) - fill.current.intensity) * Math.min(1, delta * 5)
+      }
+      return
+    }
+    fill.current?.position.copy(FILL_AT)
 
     // Hiding: the body waits at the hiding place's entry, invisible, and the camera looks out from inside.
     const hidden = state.hiddenIn
@@ -301,8 +344,9 @@ const bone = (root: Object3D, name: string) => root.getObjectByName(name.replace
 function GuardModel() {
   const root = useRef<Group>(null)
   const { scene, animations } = useGLTF(MODEL_URL)
-  const { actions } = useAnimations(animations, root)
+  const { actions, mixer } = useAnimations(animations, root)
   const current = useRef<AnimationAction | null>(null)
+  const endSerial = useRef(-1)
 
   const meshes = useMemo(() => {
     const list: Mesh[] = []
@@ -327,14 +371,37 @@ function GuardModel() {
     return { light, aim }
   }, [])
 
+  // The dance's visible beam (game/ending.ts endingFx.beamCone): an open additive cone along the beam, so the sweep of
+  // the flashlight reads in the street's haze. Same material setup as the lamps' beams (one shader program).
+  const cone = useMemo(() => {
+    const length = 7
+    const geo = new ConeGeometry(Math.tan(BEAM_ANGLE * 0.8) * length, length, 18, 1, true)
+    geo.translate(0, -length / 2, 0)
+    geo.rotateX(Math.PI) // apex at the lens, opening along +Y (the beam)
+    const mat = new MeshBasicMaterial({
+      map: beamTexture(),
+      color: '#ffe6b8',
+      transparent: true,
+      opacity: 0,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      side: DoubleSide,
+      fog: true,
+    })
+    const mesh = new ThreeMesh(geo, mat)
+    mesh.visible = false
+    mesh.frustumCulled = false
+    return mesh
+  }, [])
+
   useEffect(() => {
     const tip = scene.getObjectByName('linterna_luz')
     if (!tip) return
-    tip.add(flashlight.light, flashlight.aim)
+    tip.add(flashlight.light, flashlight.aim, cone)
     return () => {
-      tip.remove(flashlight.light, flashlight.aim)
+      tip.remove(flashlight.light, flashlight.aim, cone)
     }
-  }, [scene, flashlight])
+  }, [scene, flashlight, cone])
 
   const arm = useMemo(() => ({ upper: bone(scene, 'upperarm.R'), tip: bone(scene, 'linterna_luz') }), [scene])
   const aimWeight = useRef(1)
@@ -370,8 +437,47 @@ function GuardModel() {
     knife.visible = state.hasKnife && motion.showBody
     // Off: intensity 0 instead of removing the light, which would recompile every lit material. A low battery dims it
     // and makes it flicker (game/battery.ts).
-    flashlight.light.intensity = BEAM_INTENSITY * flashlightBeam(state)
+    // The endings override it: on during the victory whatever the battery, blinking on the floor after a defeat.
+    flashlight.light.intensity = BEAM_INTENSITY * (endingFx.flashlight ?? flashlightBeam(state))
+    cone.visible = endingFx.beamCone > 0
+    ;(cone.material as MeshBasicMaterial).opacity = endingFx.beamCone
     const caught = state.outcome === 'caught'
+
+    // Victory: the scripted clips. The dance clips follow the ending's clock (the music's when it plays): their time
+    // is set each frame and the mixer re-evaluated, never left to run on its own. A missing clip falls back to idle.
+    if (ending.kind === 'victoria') {
+      const pose = guardVictory(ending.t)
+      const dc = danceClip(ending.t)
+      const want = (dc && actions[dc.clip] ? dc.clip : null) ?? (actions[pose.clip] ? pose.clip : 'idle')
+      const next = actions[want]
+      const jumped = endSerial.current !== ending.serial
+      endSerial.current = ending.serial
+      if (next && next !== current.current) {
+        if (jumped && ending.skipped) {
+          // Skip: straight to the dance's frame 0, no blend from the run.
+          mixer.stopAllAction()
+          next.reset().play()
+        } else {
+          next.reset().fadeIn(dc ? 0.1 : 0.15).play()
+          current.current?.fadeOut(dc ? 0.1 : 0.2)
+        }
+        current.current = next
+      }
+      if (next && dc && want === dc.clip) {
+        next.setLoop(dc.clip === 'dance' ? LoopRepeat : LoopOnce, dc.clip === 'dance' ? Infinity : 1)
+        next.clampWhenFinished = true
+        next.timeScale = 0
+        next.time = dc.time
+        mixer.update(0)
+      } else if (next && next === actions.run) next.timeScale = Math.max(0.6, pose.speed / CLIP_RUN_SPEED)
+      else if (next && next === actions.walk) next.timeScale = Math.max(0.6, pose.speed / CLIP_WALK_SPEED)
+      // The arm follows the animation (no aim): the flashlight sweeps with the dance.
+      aimWeight.current = Math.max(0, aimWeight.current - delta / 0.25)
+      if (arm.upper && arm.tip) aimArm(arm.upper, arm.tip, beam.yaw, beam.pitch, aimWeight.current)
+      for (const m of meshes) m.visible = true
+      return
+    }
+    endSerial.current = ending.serial
     // A new stab restarts the clip even if the previous one is still the current action.
     if (state.stabAt !== lastStab.current && actions.stab) {
       lastStab.current = state.stabAt

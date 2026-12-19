@@ -430,3 +430,37 @@ export function flashlightClick(k: Kit, out: AudioNode, t: number, on: boolean) 
   ad(body.gain, t, 0.001, 0.05, 0.04)
   osc(k.c, body, 'triangle', on ? 950 : 780, t, 0.06)
 }
+
+/** The main door slamming shut (victory): a heavy low boom, the wood's crack and a rattle of the leaves. */
+export function doorSlam(k: Kit, out: AudioNode, t: number) {
+  const c = k.c
+  thump(k, out, t, 70, 1, 0.55)
+  thump(k, out, t + 0.012, 140, 0.5, 0.18)
+  const crack = filterNode(c, out, 'bandpass', 1400, 0.9)
+  const g = gainNode(c, crack)
+  ad(g.gain, t, 0.002, 0.8, 0.12)
+  noise(k, g, t, 0.2)
+  const body = filterNode(c, out, 'lowpass', 380, 0.8)
+  const gb = gainNode(c, body)
+  ad(gb.gain, t, 0.004, 0.6, 0.7)
+  noise(k, gb, t, 0.8)
+  // The leaves rattle in their frame.
+  for (let i = 0; i < 5; i++) {
+    const at = t + 0.09 + i * 0.045 + Math.random() * 0.015
+    const r = filterNode(c, out, 'bandpass', 900 * vary(0.2), 3)
+    const gr = gainNode(c, r)
+    ad(gr.gain, at, 0.002, 0.25 * (1 - i / 6), 0.035)
+    noise(k, gr, at, 0.06)
+  }
+}
+
+/** A creature's blow on the shut door, from inside: a muffled wooden knock. `level` 0..1 for the fading series. */
+export function doorKnock(k: Kit, out: AudioNode, t: number, level: number) {
+  const c = k.c
+  const lp = filterNode(c, out, 'lowpass', 600, 0.7)
+  thump(k, lp, t, 85 * vary(0.08), 0.9 * level, 0.25)
+  const g = gainNode(c, lp)
+  ad(g.gain, t, 0.003, 0.5 * level, 0.09)
+  noise(k, g, t, 0.14)
+  crunch(k, lp, t, 0.2 * level, 0.08, 3, 1500)
+}

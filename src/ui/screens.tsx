@@ -85,23 +85,3 @@ function VolumeControl() {
     </div>
   )
 }
-
-export function GameOverScreen() {
-  const won = useGame((s) => s.outcome === 'won')
-  const start = useGame((s) => s.start)
-  const toTitle = useGame((s) => s.toTitle)
-  return (
-    <Screen label={won ? 'Escapaste' : 'Te atraparon'}>
-      <h2 className="screen-title">{won ? 'Escapaste' : 'Te atraparon'}</h2>
-      <p className="screen-hint">
-        {won ? 'Saliste del edificio con la llave.' : 'Las criaturas te alcanzaron antes de salir.'}
-      </p>
-      <button type="button" className="ui-button ui-button-primary" autoFocus={autoFocus} onClick={start}>
-        Jugar de nuevo
-      </button>
-      <button type="button" className="ui-button" onClick={toTitle}>
-        Volver al título
-      </button>
-    </Screen>
-  )
-}

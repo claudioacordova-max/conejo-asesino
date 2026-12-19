@@ -11,6 +11,7 @@ import Player from './scene/Player'
 import Ally from './scene/Ally'
 import CellPickups from './scene/CellPickups'
 import Creature from './scene/Creature'
+import Ending from './scene/Ending'
 import Furniture from './scene/Furniture'
 import KeyPickup from './scene/KeyPickup'
 import KnifePickup from './scene/KnifePickup'
@@ -27,6 +28,8 @@ export default function App() {
   const game = (
     <div className="game">
       <Canvas className="game-canvas" dpr={[1, 1.75]} camera={{ position: [0, 3, 4.5], fov: 55, near: 0.1, far: 80 }}>
+        {/* First: each frame it advances the endings and sets their camera before the others read them. */}
+        <Ending />
         <World />
         <Player />
         <KeyPickup />

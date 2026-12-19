@@ -20,10 +20,15 @@ import { ZONES, zoneAt, zoneById, type Exit, type Zone } from './zones'
 //     volviendo     walking back to its post: after a hit (exhausted, then it rests), after a miss (a short recovery)
 //                   or because the guard left the room
 //     descansando   at its post, exhausted, until ALLY.rest s after the hit: it protects nobody meanwhile
+//     dando         the battery (stage 19): it turns to the guard, a short gesture, and a battery flies to them
+//   The battery (GAME.md, «El aliado te da una pila»; once per run, provisional): when the guard is in its room and it
+//   sees them (free line, within ALLY.giftReach m, the guard not hidden), it is on guard and no standing enemy is in the
+//   room. Busy or resting, it gives it later, as soon as it can. It never interrupts a blow; a threat during the
+//   gesture cancels it (the battery waits). Once thrown, the battery arrives whatever happens (ctx.giveCell).
 //   It does not always save the guard: an enemy already winding up its blow (combat.ts) may land it first.
 //   While it is ready and the guard is in its room, the pack lets one enemy in at a time (pack.ts, gate).
 
-export type AllyState = 'guardia' | 'acercandose' | 'golpeando' | 'volviendo' | 'descansando'
+export type AllyState = 'guardia' | 'acercandose' | 'golpeando' | 'volviendo' | 'descansando' | 'dando'
 
 /** Live-tunable numbers (the developer mode edits this object). (diseñador) = GAME.md, Números. */
 export const ALLY = {
@@ -37,6 +42,21 @@ export const ALLY = {
   missRecover: 3, // s after a missed blow before it is ready again; no long rest (agent, provisional)
   runSpeed: 3.4, // m/s toward the enemy (agent, provisional)
   walkSpeed: 1.4, // m/s back to its post (agent, provisional)
+  giftReach: 6, // m: it sees the guard to give the battery (encargo)
+  giftGesture: 0.8, // s: turn and gesture (agent, provisional)
+  giftThrow: 0.4, // s into the gesture the battery leaves its hand
+  giftFlight: 0.55, // s for the battery to reach the guard
+}
+
+/** The ally's battery (stage 19): once per run. */
+export const gift = {
+  given: false, // the guard has it
+  pending: false, // the guard came in while it was busy or resting: it gives it as soon as it can
+  startAt: null as number | null, // the gesture started
+  flyAt: null as number | null, // the battery left its hand
+  from: { x: 0, z: 0 } as Point, // where it left from
+  force: false, // developer mode: give it now
+  last: '' as string,
 }
 
 export type AllyEnemy = Point & { name: CreatureName; standing: boolean } // standing = awake and not knocked down
@@ -48,6 +68,8 @@ export type AllyContext = {
   guard: Point
   enemies: AllyEnemy[]
   knockDown: (name: CreatureName, now: number) => void // the knife's knock-down (combat.ts stunnedUntil)
+  guardHidden?: boolean // hidden does not count for the battery
+  giveCell?: () => void // the battery reaches the guard (the store's pickBattery); without it, no battery
 }
 
 export const ally = {
@@ -286,11 +308,17 @@ export function resetAlly(kind: AllyKind, room: AllyRoom) {
   ally.last = ''
   allyStatus.room = room
   allyStatus.holds = true
+  gift.given = false
+  gift.pending = false
+  gift.startAt = null
+  gift.flyAt = null
+  gift.force = false
+  gift.last = ''
 }
 
 /** Ready to protect: at its post, stepping out, striking, or walking back without being exhausted. */
 export const allyReady = () =>
-  ally.state === 'guardia' || ally.state === 'acercandose' || ally.state === 'golpeando' || (ally.state === 'volviendo' && !ally.longRest)
+  ally.state === 'guardia' || ally.state === 'acercandose' || ally.state === 'golpeando' || (ally.state === 'volviendo' && !ally.longRest) || ally.state === 'dando'
 
 /** Whether an enemy can set the ally off: standing, in the room, within ALLY.react m and in sight. */
 export function threat(e: AllyEnemy, from: Point = ally): boolean {
@@ -317,6 +345,7 @@ export function allyTick(ctx: AllyContext) {
   const guardIn = ctx.guardZone === ally.room
   ally.moving = 0
   const byName = (n: CreatureName | null) => ctx.enemies.find((e) => e.name === n)
+  giftFlight(ctx)
 
   // The blow runs its course whatever happens: the hit lands at ALLY.hitTime, the clip ends at ALLY.attackTime.
   if (ally.state === 'golpeando') {
@@ -369,6 +398,7 @@ export function allyTick(ctx: AllyContext) {
       t = cands[0]
     }
     if (t) {
+      if (ally.state === 'dando') cancelGift(now, 'deja la pila para después: entró el ' + t.name)
       if (ally.target !== t.name || ally.state !== 'acercandose') {
         ally.target = t.name
         setState('acercandose', now, `se acerca al ${t.name}`)
@@ -394,6 +424,20 @@ export function allyTick(ctx: AllyContext) {
     }
   }
 
+  // The battery: the gesture, or start it when the guard can be given it.
+  if (ally.state === 'dando') {
+    giftGesture(ctx)
+    finish()
+    return
+  }
+  if (ctx.giveCell && !gift.given && gift.flyAt === null && ally.state === 'guardia' && canGift(ctx)) {
+    gift.startAt = now
+    setState('dando', now, gift.pending ? 'ya puede: te da la pila' : 'te ve: te da una pila')
+    giftGesture(ctx)
+    finish()
+    return
+  }
+
   // Back to the post; once there, rest (after a hit) or stand guard.
   if (ally.state === 'volviendo') {
     if (dist(ally, ally.post) > 0.05) {
@@ -403,6 +447,77 @@ export function allyTick(ctx: AllyContext) {
     else if (now >= ally.readyAt) setState('guardia', now, 'en su puesto, listo')
   } else face(postLook(), dt, 4)
   finish()
+}
+
+/** The ally sees the guard for the battery: in its room, not hidden, within ALLY.giftReach m and a free line. */
+export function giftSees(ctx: Pick<AllyContext, 'guardZone' | 'guard' | 'guardHidden'>): boolean {
+  if (ctx.guardHidden || ctx.guardZone !== ally.room) return false
+  if (dist(ctx.guard, ally) > ALLY.giftReach) return false
+  return lineOfSight(ally, ctx.guard)
+}
+/** ...and no standing enemy is in the room. */
+export function canGift(ctx: AllyContext): boolean {
+  if (!giftSees(ctx)) return false
+  return !ctx.enemies.some((e) => e.standing && zoneAt(e)?.id === ally.room)
+}
+
+/** Busy or resting while the guard is there to be seen: remember to give it later. */
+function notePending(ctx: AllyContext) {
+  if (gift.given || gift.pending || gift.flyAt !== null || !ctx.giveCell) return
+  if (ally.state !== 'guardia' && ally.state !== 'dando' && giftSees(ctx)) {
+    gift.pending = true
+    gift.last = 'te vio, pero está ocupado: te la dará después'
+  }
+}
+
+function giftGesture(ctx: AllyContext) {
+  const { now, dt } = ctx
+  face(ctx.guard, dt, 10)
+  const t = now - (gift.startAt ?? now)
+  if (gift.flyAt === null && t >= ALLY.giftThrow) {
+    // The guard left its sight or hid before the throw: it waits for the next chance.
+    if (!giftSees(ctx)) {
+      cancelGift(now, 'saliste de su vista antes de dártela')
+      return
+    }
+    gift.flyAt = now
+    gift.from = { x: ally.x, z: ally.z }
+    gift.last = 'lanza la pila'
+    log(now, 'te lanza la pila')
+  }
+  if (t >= ALLY.giftGesture) {
+    gift.startAt = null
+    setState('guardia', now, 'de vuelta en su puesto')
+  }
+}
+
+function cancelGift(now: number, why: string) {
+  if (gift.flyAt !== null) return
+  gift.startAt = null
+  gift.pending = true
+  gift.last = why
+  ally.state = 'guardia'
+  log(now, why)
+}
+
+/** The battery in the air: it reaches the guard ALLY.giftFlight s after the throw. */
+function giftFlight(ctx: AllyContext) {
+  notePending(ctx)
+  if (gift.force && !gift.given && gift.flyAt === null && ctx.giveCell) {
+    // Developer mode: thrown now, whatever it is doing.
+    gift.flyAt = ctx.now
+    gift.from = { x: ally.x, z: ally.z }
+    gift.last = 'lanza la pila (forzado)'
+    log(ctx.now, 'te lanza la pila (forzado)')
+  }
+  gift.force = false
+  if (gift.flyAt === null || ctx.now - gift.flyAt < ALLY.giftFlight) return
+  gift.flyAt = null
+  gift.given = true
+  gift.pending = false
+  gift.last = 'te dio la pila'
+  log(ctx.now, 'la pila te llega')
+  ctx.giveCell?.()
 }
 
 function finish() {

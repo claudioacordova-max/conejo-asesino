@@ -4,6 +4,7 @@ import { pickBattery, stepBattery, toggleLight } from './battery'
 import { resetCombat } from './combat'
 import { resetControls } from './controls'
 import { devEnabled } from './debug'
+import { resetEnding } from './ending'
 import { drawAlly, drawItems, type AllyKind, type AllyRoom } from './items'
 import { ITEM_SPOTS, KEY_SPOTS } from './level'
 import { resetLight } from './light'
@@ -35,6 +36,7 @@ type GameState = {
   allyRoom: AllyRoom
   battery: number // flashlight charge, 0..1 (one battery = BATTERY.seconds of light; game/battery.ts)
   spareCells: number // spare batteries carried
+  allyGave: boolean // the ally gave the guard its battery this run (game/ally.ts gift)
   hasKnife: boolean
   stabAt: number // elapsed time the last stab started (drives the guard animation)
   stabHit: boolean | null // result of the last stab, once resolved
@@ -47,6 +49,7 @@ type GameState = {
   flashlightOn: boolean // starts on every run; goes off on its own when the battery runs out
   toggleFlashlight: () => void
   pickCell: (spot: number) => void
+  giftCell: () => void
   hide: (spot: number, seenBy: string[]) => void
   unhide: () => void
   forgetSeen: (by: string) => void
@@ -85,6 +88,7 @@ const freshRun = {
   battery: 1, // the guard starts with one battery in (diseñador)
   spareCells: 0,
   cellsTaken: [] as number[],
+  allyGave: false,
 }
 /** Key and knife on two different tables and 2 or 3 batteries elsewhere, drawn anew every run (game/items.ts). */
 const drawSpots = () => drawItems(KEY_SPOTS.length, ITEM_SPOTS.length)
@@ -117,6 +121,7 @@ export const useGame = create<GameState>()((set, get) => ({
     resetPerception()
     resetPack()
     resetLight()
+    resetEnding()
     const ally = drawAlly()
     resetAlly(ally.allyKind, ally.allyRoom)
     set((s) => ({ screen: 'playing', ...freshRun, ...drawSpots(), ...ally, run: s.run + 1 }))
@@ -152,6 +157,13 @@ export const useGame = create<GameState>()((set, get) => ({
       const c = pickBattery({ battery: s.battery, spare: s.spareCells, on: s.flashlightOn })
       return { battery: c.battery, spareCells: c.spare, cellsTaken: [...s.cellsTaken, spot] }
     }),
+  // The ally's battery (stage 19): counts like a battery picked up.
+  giftCell: () =>
+    set((s) => {
+      if (!isLive(s) || s.allyGave) return {}
+      const c = pickBattery({ battery: s.battery, spare: s.spareCells, on: s.flashlightOn })
+      return { battery: c.battery, spareCells: c.spare, allyGave: true }
+    }),
   setNear: (nearSpot) => set((s) => (s.nearSpot === nearSpot ? {} : { nearSpot })),
   togglePause: () =>
     set((s) =>
@@ -164,9 +176,11 @@ export const useGame = create<GameState>()((set, get) => ({
             : {},
     ),
   endGame: () => set({ screen: 'gameover' }),
+  // Back to the title: a new scene too (run + 1), so nothing of the ending stays on screen (guard, camera, creatures).
   toTitle: () => {
     clearTimeout(caughtTimer)
-    set({ screen: 'title', ...freshRun })
+    resetEnding()
+    set((s) => ({ screen: 'title', ...freshRun, run: s.run + 1 }))
   },
   // The clock only runs inside the building. Clamp the frame step so a throttled background tab does not add a jump.
   // The battery drains on the same clock: only inside, only while playing, only with the flashlight on.

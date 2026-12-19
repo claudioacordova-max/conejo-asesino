@@ -1,6 +1,6 @@
 """Construye el protagonista "guardia de seguridad" desde cero: malla low-poly facetada por
 anillos (loft), textura de atlas procedural (uniforme, cara, "SEGURIDAD" en la espalda),
-esqueleto de 22 huesos con pesos suaves y 6 acciones.
+esqueleto de 22 huesos con pesos suaves y 8 acciones.
 
 Uso (Blender 5.3, modo de fondo):
   blender --background --factory-startup --python-exit-code 1 --python build_guardia.py -- \
@@ -13,7 +13,7 @@ en la dirección del haz.
 Hueso hoja `cuchillo_mano` (hijo de hand.L, peso 0) en el centro del mango que agarra el puño izq.;
 su eje +Y local es la dirección de la hoja (en reposo, brazo colgando: hacia delante, -Y del armazón).
 Acciones (30 fps, sin root motion): idle, walk, run, sneak (cíclicas), caught (una vez, 1 s),
-stab (una vez, 10 fotogramas = 0,33 s; impacto en el 5).
+stab (una vez, 10 fotogramas = 0,33 s; impacto en el 5), dance_intro (una vez, 2 s), dance (bucle, 8 s).
 Brazo dcho. firme (etapa 13): en idle, walk, run y sneak sostiene la linterna delante, a la altura del
 pecho, con la misma pose y sin balanceo (FIRM_ARM); el juego lo apunta hacia donde mira la cámara.
 """
@@ -25,7 +25,7 @@ import sys
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Euler, Quaternion, Vector
+from mathutils import Euler, Matrix, Quaternion, Vector
 
 FPS = 30
 TEX = 1024
@@ -376,13 +376,21 @@ def build_geometry(rng):
         rings = [((s * LEG_X, cy, z), rx, ry, (z - LEG_ZB) / (LEG_ZT - LEG_ZB)) for z, rx, ry, cy in Lg]
         b.loft(rings, 10, w_leg, region_uv(UV_LEG), xa=(-s, 0, 0), p=0.9, jitter=0.001)
         boot(b, s)
-    # ---- charreteras con botón
+    # ---- charreteras: seguir el desnivel del canesú y empotrar la base en la manga.
     for s in (1, -1):
-        b.solid(*slab_pts([(s * 0.07, -0.032, 1.488), (s * 0.07, 0.032, 1.488),
-                           (s * 0.215, 0.036, 1.447), (s * 0.215, -0.036, 1.447)], 0.012),
-                lambda co: w_torso(co), swatch_uv("navy_dark"))
-        b.box((s * 0.19, -0.0, 1.466), ((1, 0, 0), (0, 1, 0), (0, 0, 1)), (0.009, 0.009, 0.007),
-              lambda co: w_torso(co), swatch_uv("gold"))
+        sections = [(0.07, .032, 1.483, 1.463), (.125, .034, 1.463, 1.433),
+                    (.155, .035, 1.460, 1.424), (.215, .036, 1.463, 1.443)]
+        pts = [(s*x, y, z) for x, w, top, bottom in sections for z in (bottom, top) for y in (-w, w)]
+        faces = [(0, 1, 3, 2), (12, 14, 15, 13)]
+        for i in range(0, 12, 4):
+            for a, c in ((0, 1), (1, 3), (3, 2), (2, 0)):
+                faces.append((i+a, i+a+4, i+c+4, i+c))
+        def shoulder_weights(co):
+            t = smooth(.105, .155, abs(co.x))
+            return mix(w_torso(co), {k: t*v for k, v in w_arm(Vector((co.x, co.y, 1.455))).items()})
+        b.solid(pts, faces, shoulder_weights, swatch_uv("navy_dark"))
+        b.box((s * 0.19, 0, 1.466), ((1, 0, 0), (0, 1, 0), (0, 0, 1)), (0.009, 0.009, 0.007),
+              shoulder_weights, swatch_uv("gold"))
     # ---- radio en la cadera izq., detrás
     th = D(52)
     rx, ry = 0.176, 0.125
@@ -396,13 +404,6 @@ def build_geometry(rng):
     b.box(c + nrm * 0.018 + Vector((0, 0, 0.02)), (tan, nrm, (0, 0, 1)), (0.018, 0.002, 0.012),
           rigid("hips"), swatch_uv("metal_light"))
     return b
-
-
-def slab_pts(quad, th):
-    """Placa: cuadrilátero (inferior) extruido 'th' hacia arriba."""
-    pts = [Vector(p) for p in quad] + [Vector(p) + Vector((0, 0, th)) for p in quad]
-    quads = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
-    return pts, quads
 
 
 def visor(b):
@@ -637,12 +638,15 @@ def make_texture(seed):
     P.shade(sl, (z > 1.495) * np.exp(-(z - 1.495) / 0.02), -0.3)
     # canesú de la espalda + SEGURIDAD
     back = th - 0.5 * math.pi
+    # Compensar la curvatura de la espalda para que las letras de los bordes no se compriman.
+    angles = np.linspace(0, TAU, 15)
     XB = back * 0.18
+    lettering_x = np.interp(th, angles, -.176 * np.sign(np.cos(angles)) * np.abs(np.cos(angles)) ** .85)
     P.paint(sl, (np.abs(z - 1.405) < 0.0025) * (np.abs(back) < 1.2), navy * 0.6)
     txt = "SEGURIDAD"
-    lh, lw, gap = 0.058, 0.025, 0.0055
+    lh, lw, gap = 0.049, 0.0185, 0.0125
     tw = len(txt) * lw + (len(txt) - 1) * gap
-    m = text_mask(XB, z, txt, -tw / 2, 1.27, lh, lw, gap, 0.0065, pz)
+    m = text_mask(lettering_x, z, txt, -tw / 2, 1.275, lh, lw, gap, 0.0034, pz)
     P.paint(sl, m * (np.abs(back) < 1.5), letter)
     # bolsillos traseros del pantalón
     for s in (1, -1):
@@ -1129,30 +1133,388 @@ def pose_stab(P, f, n):
     P.rot("hand.L", x=D(v["hl"]))
 
 
+# ================================================================ victoria (120 bpm)
+# Tiempo en fotogramas. Interpolación Hermite monótona por componente: conserva
+# los extremos y las pausas, pero no frena entre dos claves de un mismo barrido.
+def phrasing(keys, f):
+    for i, (a, b) in enumerate(zip(keys, keys[1:])):
+        if f <= b[0]:
+            dt = b[0] - a[0]
+            t = max(0, (f - a[0]) / dt)
+            def slope(j, k):
+                if j == 0 or j == len(keys) - 1:
+                    return 0
+                x, y, z = keys[j - 1:j + 2]
+                u = (y[k] - x[k]) / (y[0] - x[0])
+                v = (z[k] - y[k]) / (z[0] - y[0])
+                return 2 * u * v / (u + v) if u * v > 0 else 0
+            return tuple(a[k] + t*t*(3 - 2*t)*(b[k] - a[k]) +
+                         dt*t*(1 - t)*((1 - t)*slope(i, k) - t*slope(i + 1, k))
+                         for k in range(1, len(a)))
+    return keys[-1][1:]
+
+
+def turn(yaw=0, pitch=0, roll=0):
+    return Euler((D(pitch), D(roll), D(yaw)), 'XYZ').to_quaternion()
+
+
+def orient(P, name, parent, world):
+    """Objetivos absolutos en ejes del modelo, claves locales sin restricciones en el GLB."""
+    r = P.rest[name].to_quaternion()
+    P.rig.pose.bones[name].rotation_quaternion = r.inverted() @ parent.inverted() @ world @ r
+
+
+# f, x, y, descenso (cm), giro y ladeo de pelvis, pecho y mirada (giro, inclinación, ladeo).
+# Los giros se anotan sin envolver: la vuelta entera se conserva entre claves.
+ROBOT = (0, 0, 8, 0, -3, 0, 0, 0, -38, -3, 0)
+INTRO_BODY = [
+    (0, 0, 0, 2.5, 0, 0, 4, 6, 0, 25, 13, 3),
+    (4, 1, 1, 4, 6, 1, 12, 8, 1, 65, 4, 0),
+    (10, 4, 2, 7, 24, 3, 60, 7, 6, 135, 0, 6),
+    (15, 4, 2, 6, 26, 3, 64, 5, 5, 142, -4, 5),
+    (19, 2, 0, 4, 14, 1, 42, 2, 1, 60, 0, 0),
+    (25, -4, 1, 4, -6, 1, -18, 3, -9, -31, 20, -6),
+    (30, -6, 0, 8, -9, -5, -27, 11, -1, -40, 24, 3),
+    (34, -4, 0, 4, -4, -2, -12, 4, 3, -12, 4, 2),
+    (40, 3, 0, 5, 8, -2, 21, 4, 9, 31, 18, 6),
+    (45, 5, 1, 10, 11, 5, 27, 10, 0, 40, 23, -4),
+    (49, 3, 1, 5, 3, 1, 8, 3, -3, 4, 6, 0),
+    (54, -5, 2, 4, -8, -3, -15, -5, -5, 9, -8, -3),
+    (57, -4, 1, 5, -5, -1, -8, -3, -3, 6, -5, 0),
+    (60, *ROBOT),
+]
+
+DANCE_BODY = [
+    (0, *ROBOT), (5, *ROBOT),
+    (8, -4, 1, 4, -4, -3, 0, 0, 0, 28, 0, 0),
+    (11, -4, 1, 6, -4, -3, 0, 0, 0, 30, 0, 0),
+    (15, 12, 1, 14, 15, 8, 23, 6, 12, 30, 0, 0),
+    (18, 14, 0, 11, 15, 6, 23, 6, 12, 30, 0, 0),
+    (21, 14, 0, 11, 15, 6, 23, 6, 12, -18, 12, -8),
+    (25, 23, 0, 10, 15, 2, 23, 6, 12, -18, 12, -8),
+    (30, 31, -12, 6, 32, -6, -10, 0, -11, -32, -6, -8),
+    (34, 31, -12, 6, 32, -6, -10, 0, -11, -32, -6, -8),
+    (38, 26, -16, 10, 32, -3, -10, 0, -11, 40, 0, 0),
+    (41, 23, -17, 13, 32, -3, -10, 0, -11, 40, 0, 0),
+    (45, 28, -15, 8, 59, 6, 59, 9, 5, 40, 0, 0),
+    (49, 28, -15, 8, 59, 6, 59, 9, 5, 40, 0, 0),
+    (54, 34, -10, 9, 61, 2, 51, 3, 1, 57, 10, -5),
+    # Los talones cambian de altura al pasar el peso de una punta a otra.
+    (60, 23, -22, 11, 63, -6, 55, -10, -7, 59, 13, -5),
+    (66, 20, -18, 6, 68, -2, 63, -7, -3, 59, 7, -5),
+    (71, 15, -9, 8, 68, 4, 62, -4, 2, 56, 7, -3),
+    (75, 11, 0, 12, 59, 7, 50, -11, 7, 49, 16, 1),
+    (81, 7, -1, 5, 58, 2, 51, -9, 4, 50, 8, 1),
+    (86, 1, -6, 7, 62, -2, 55, -5, 0, 54, 6, -2),
+    (90, -5, -9, 11, 69, -7, 66, -11, -6, 60, 14, -5),
+    (96, -8, -5, 5, 70, -3, 67, -8, -4, 61, 7, -4),
+    (101, -11, 5, 8, 64, 3, 61, -5, 2, 54, 7, -2),
+    (105, -15, 13, 13, 58, 7, 49, -12, 7, 47, 16, 1),
+    (111, -18, 12, 6, 58, 2, 50, -7, 3, 45, 6, 0),
+    (115, -22, 10, 9, 57, 0, 39, 2, -2, 28, 3, -4),
+    # Carga, vuelta sobre la puntera izquierda, salida abriendo el brazo y frenada.
+    (120, -23, 13, 20, 36, -8, -5, 20, -13, -30, 11, -8),
+    (125, -16, 14, 15, 42, -5, 12, 9, -7, 57, -4, -4),
+    (130, -6, 14, 7, 69, -1, 75, 0, 0, 114, -9, 0),
+    (135, 0, 5, 2, 110, 3, 134, -6, 5, 157, -10, 3),
+    (142, 9, 1, 0, 182, 4, 198, -5, 6, 189, -7, 4),
+    (150, 15, 11, 1, 274, 2, 286, -4, 2, 339, -6, -2),
+    (156, 8, 18, 3, 344, -3, 365, 0, -6, 368, -4, -3),
+    (161, -2, 14, 8, 371, -5, 388, 9, -12, 374, 0, 0),
+    (165, -10, 8, 18, 378, -8, 389, 18, -16, 381, 10, -7),
+    (170, -11, 5, 12, 370, -3, 377, 9, -7, 357, 2, 0),
+    (175, -5, 3, 9, 355, 0, 350, 4, 0, 350, 1, 4),
+    # Dos golpes, caída profunda y estirada con la linterna como remate.
+    (180, 12, 0, 8, 343, -13, 376, -6, -18, 383, -6, -7),
+    (183, 10, 0, 10, 346, -10, 378, -4, -17, 383, -5, -5),
+    (188, 4, 2, 15, 357, -3, 370, 7, -4, 369, 9, -1),
+    (191, 0, 2, 12, 362, 0, 364, 5, 0, 344, 0, 0),
+    (195, -15, 1, 8, 377, 12, 342, -7, 18, 335, -6, 8),
+    (198, -13, 1, 10, 374, 10, 341, -5, 17, 335, -5, 6),
+    (203, -5, 1, 5, 361, 3, 350, -7, 6, 347, -12, 1),
+    (210, 7, 13, 35, 344, -7, 329, 32, 11, 336, 24, 16),
+    (213, 8, 12, 32, 343, -6, 332, 30, 10, 335, 21, 13),
+    (217, 6, 10, 29, 348, -5, 332, 24, 7, 340, -3, 3),
+    (225, 4, 0, 3, 373, 6, 368, -9, 10, 338, -26, -8),
+    (229, 4, 0, 4, 373, 6, 368, -9, 10, 338, -26, -8),
+    (235, 4, 0, 4, 373, 6, 368, -9, 10, 338, -26, -8),
+    (237, 3, 0, 3, 369, 4, 366, -7, 7, 338, -22, -5),
+    (240, 0, 0, 8, 360, -3, 360, 0, 0, 322, -3, 0),
+]
+
+# Cada brazo tiene su propio ritmo. Azimut hacia fuera, elevación del húmero,
+# giro hacia dentro, flexión del codo, golpe de muñeca y subida del hombro (grados).
+UP = (90, 0, 0, 90, 0, 0)
+DOWN = (90, 0, 180, 90, 0, 0)
+SKY = (81, 53, 2, 31, 0, 12)
+WAIST = (85, -46, 133, 109, 10, 0)
+INTRO_R = [
+    (0, -5, -53, -18, 60, 2, 0), (15, 8, -58, -6, 52, 3, 1),
+    (23, 32, -69, 21, 32, 8, 7), (30, 49, -58, 21, 30, 2, -3),
+    (35, 34, -54, 30, 69, 7, 0), (39, 5, -22, 76, 105, 3, 1),
+    (45, -6, -18, 70, 96, 0, 0), (50, 21, -41, 57, 73, -12, 0),
+    (55, 78, -48, 22, 66, 7, -3), (60, *UP)]
+INTRO_L = [
+    (0, 33, -76, 31, 28, 5, 0), (13, 28, -66, 15, 46, 7, 3),
+    (18, 20, -47, 40, 66, 0, 2), (24, 5, -17, 72, 114, 6, 2),
+    (30, -4, -22, 72, 98, 0, 0), (34, 48, -52, 23, 56, -6, 0),
+    (40, 52, -59, 20, 34, 5, 7), (45, 66, -55, 56, 30, 0, -3),
+    (54, 78, -46, 134, 70, -5, 0), (57, 84, -32, 160, 69, -6, 0), (60, *DOWN)]
+DANCE_R = [
+    (0, *UP), (9, *UP), (12, 91, 7, 78, 93, -6, 1),
+    (15, *DOWN), (24, *DOWN), (27, 90, -33, 87, 72, 8, 0),
+    (30, 90, -81, 0, 90, 0, 0), (40, 90, -81, 0, 90, 0, 0),
+    (45, 96, 0, 0, 90, 0, 3), (50, 96, 0, 0, 90, 0, 3),
+    (55, 52, -48, 15, 85, -12, 0),
+    (60, 132, -48, 54, 33, -11, -2), (66, 144, -38, 65, 23, -9, 0),
+    (75, 53, -72, 55, 75, 8, 0), (78, 36, -64, 45, 77, 7, 0),
+    (90, 139, -43, 53, 28, -8, -2), (94, 148, -42, 57, 26, -4, -2),
+    (105, 47, -67, 45, 76, 10, 1), (109, 37, -64, 35, 77, 8, 2),
+    (115, 48, -65, 21, 64, -6, 0), (120, 78, -49, 10, 122, 4, -3),
+    (125, 74, 35, 53, 40, -4, 8), (135, 68, 49, 110, 37, -4, 10),
+    (143, 80, 64, 131, 42, 3, 13), (150, 83, 61, 150, 45, 2, 10),
+    (157, 85, 55, 119, 30, 1, 9), (160, 87, 55, 118, 29, 0, 8),
+    (165, 56, 11, 121, 35, -8, 2),
+    (172, 50, -27, 99, 67, 4, 0), (177, 61, -54, 53, 81, 1, 0),
+    (180, 73, -37, 31, 105, 3, 2), (184, 74, -40, 29, 103, 5, 2),
+    (191, 63, -56, 59, 83, -4, 0), (195, 94, -39, 108, 32, -6, -2),
+    (199, 92, -42, 102, 31, -4, -2), (203, 67, -19, 56, 64, 3, 0),
+    (210, 64, -45, 54, 50, 5, 0), (215, 67, -48, 56, 48, 3, 0),
+    (220, 69, -19, 19, 75, -8, 3), (225, *SKY), (235, *SKY), (240, *UP)]
+DANCE_L = [
+    (0, *DOWN), (9, *DOWN), (12, 96, -8, 95, 84, 8, 0),
+    (15, *UP), (25, *UP), (30, 84, -19, 20, 90, 0, 0),
+    (39, 84, -19, 20, 90, 0, 0), (45, 17, 0, 180, 90, 0, 0), (49, 17, 0, 180, 90, 0, 0),
+    (54, 63, -12, 63, 106, -5, 2), (59, 59, 7, 42, 103, 5, 4),
+    (112, 59, 7, 42, 103, 5, 4), (120, 51, -21, 60, 94, 4, 1),
+    (126, 82, -4, 84, 53, -5, 2), (135, 64, -49, 88, 113, 9, 1),
+    (145, 56, -48, 82, 119, 4, 1), (150, 63, -54, 80, 119, 3, 0),
+    (156, 75, -41, 100, 75, 4, 1), (165, 108, 6, 144, 25, -10, 4),
+    (171, 105, 1, 138, 28, -7, 2), (180, *WAIST), (184, *WAIST),
+    (190, 68, -53, 65, 86, 2, 0), (195, 85, 2, 6, 86, 12, 4),
+    (199, 85, -3, 10, 85, 8, 2), (205, 89, -24, 82, 58, 5, 0),
+    (210, 108, -36, 119, 26, -5, 0), (216, 120, -32, 112, 27, -5, 1),
+    (222, 96, -43, 126, 65, 7, 0), (225, *WAIST), (236, *WAIST), (240, *DOWN)]
+
+
+def reach(shoulder, wrist, pole, hand_dir):
+    """Resolver el codo en el plano del gesto y orientar el puño hacia el contacto."""
+    a, b = (EL - SH).length, (WR - EL).length
+    d = wrist - shoulder
+    length = min(a + b - .001, d.length)
+    u = d.normalized()
+    v = (pole - u * pole.dot(u)).normalized()
+    along = (a*a - b*b + length*length) / (2*length)
+    elbow = u * along + v * math.sqrt(max(0, a*a - along*along))
+    first, second = elbow.normalized(), (u * length - elbow).normalized()
+    x = second.cross(first).normalized()
+    y = (-first).cross(x)
+    upper = Matrix((x, y, -first)).transposed().to_quaternion()
+    fore = first.rotation_difference(second) @ upper
+    return upper, fore, second.rotation_difference(hand_dir) @ fore
+
+
+def victory_arm(P, side, s, f, intro, chest, head, head_pos):
+    track = (INTRO_L if intro else DANCE_L) if s > 0 else (INTRO_R if intro else DANCE_R)
+    az, elevation, twist, curl, flick, raise_arm = phrasing(track, f)
+    clav = turn(0, 0, -s * raise_arm)
+    upper = turn(s * az, -90 - elevation) @ turn(-s * twist)
+    fore = upper @ turn(0, -curl)
+    hand = fore @ turn(0, -flick)
+    shoulder = Vector((s * .03, 0, 0)) + clav @ Vector((s * .165, 0, 0))
+    # Dos pasadas desde el cuello hacia fuera, primero la mano libre, luego la de la linterna.
+    if intro:
+        t = f - (30 if s > 0 else 45)
+        blend = smooth(-10, -6, t) * smooth(5, 1, t)
+        if blend:
+            x, y, z = phrasing([(-7, .10, -.22, .088), (-4, .135, -.153, .066),
+                                 (0, .217, -.111, .050), (3, .265, -.21, -.02)], t)
+            direction = Vector((-s * .95, .25, .18)).normalized()
+            wrist = Vector((-s*x, y, z)) - direction * .085
+            target = reach(shoulder, wrist, Vector((s*.6, -1, -.7)), direction)
+    else:
+        # La visera viaja con la cabeza. El extremo del puño roza su borde exterior.
+        blend = smooth(50, 59, f) * smooth(121, 114, f) if s > 0 else 0
+        if blend:
+            direction = head @ Vector((-.79, .46, .41)).normalized()
+            wrist = head_pos + head @ Vector((.076, -.126, .146)) - direction * .10
+            target = reach(shoulder, wrist, Vector((1, -.68, -.52)), direction)
+    if blend:
+        upper, fore, hand = (q.slerp(dst, blend) for q, dst in zip((upper, fore, hand), target))
+    # Corrección por la ligera apertura de los brazos del modelo en reposo.
+    upper = chest @ upper @ turn(0, 0, s * math.degrees(math.atan2(EL.x-SH.x, SH.z-EL.z)))
+    fore = chest @ fore @ turn(0, 0, s * math.degrees(math.atan2(WR.x-EL.x, EL.z-WR.z)))
+    orient(P, 'clavicle.' + side, chest, chest @ clav)
+    orient(P, 'upperarm.' + side, chest @ clav, upper)
+    orient(P, 'forearm.' + side, upper, fore)
+    orient(P, 'hand.' + side, fore, chest @ hand)
+
+# Anclajes de las botas (cm y grados). El punto anotado es el tobillo con
+# la suela horizontal. Al levantar talón se conserva la posición de la punta.
+HOME_L, HOME_R = (17, -6, 12), (-17, 5.5, -12)
+GLIDE = turn(64)
+FORWARD = GLIDE @ Vector((0, -1, 0))
+START_L = Vector((.29, -.14, 0)) + GLIDE @ Vector((.115, -.15, 0))
+START_R = Vector((.29, -.14, 0)) + GLIDE @ Vector((-.115, .15, 0))
+# Centro del segmento inferior del último anillo de boot(), relativo al tobillo.
+TOE = Vector((0, -.178, .026 - .024 * math.sin(D(72)) ** .55 - ANKLE_Z))
+PIVOT = START_L - FORWARD * (.60 + TOE.y)
+
+
+def foot_target(f, intro, s, yaw):
+    left = s > 0
+    home = HOME_L if left else HOME_R
+    if intro:
+        steps = ([(0, 9.5, -5, 0), (48, 9.5, -5, 0), (60, *home)] if left else
+                 [(0, -9.5, 6, 0), (35, -9.5, 6, 0), (45, *home)])
+        lifts = ([(48, 0, 0), (54, 7, 12), (60, 0, 0)] if left else
+                 [(35, 0, 0), (41, 5, -9), (45, 0, 0)])
+    elif f < 60:
+        start = START_L if left else START_R
+        steps = ([(7, *home), (15, 38, -7, 35), (37, 38, -7, 35), (45, 100*start.x, 100*start.y, 64)]
+                 if left else [(21, *home), (30, 15.5, -23.6, 53), (50, 15.5, -23.6, 53),
+                               (60, 100*start.x, 100*start.y, 64)])
+        lifts = ([(7, 0, 0), (11, 8, 12), (15, 0, 0), (37, 0, 0), (41, 7, -12), (45, 0, 0)]
+                 if left else [(21, 0, 0), (26, 10, 18), (30, 0, 0), (50, 0, 0), (55, 4, 12), (60, 0, 34)])
+    elif f <= 120:
+        # Dos deslizamientos de 30 cm por pie. En cada relevo el plano se
+        # detiene antes de despegar el talón y el otro pie baja en su sitio.
+        flat = 60 if left else 75
+        distance = sum(.30 * smooth(k, k+12, f) for k in (flat, flat+30))
+        position = (START_L if left else START_R) - FORWARD * distance
+        heel = phrasing([(60, 0), (72, 0), (75, 34), (87, 34), (90, 0),
+                         (102, 0), (105, 34), (117, 34), (120, 0)], f)[0]
+        return position, 64, 0, heel if left else 34-heel
+    elif left and f <= 169:
+        angle, pitch = phrasing([(120, 64, 0), (125, 64, 18), (130, 75, 27),
+                                 (135, 115, 31), (142, 187, 31), (150, 279, 31),
+                                 (156, 349, 28), (161, 371, 21), (165, 374, 12), (169, 374, 12)], f)
+        return PIVOT - turn(angle) @ Vector((0, TOE.y, 0)), angle, 0, pitch
+    elif not left and f < 165:
+        # El pie libre dibuja un arco recogido detrás de la pantorrilla de apoyo.
+        start = START_R - FORWARD * .6
+        end = Vector((-.245, .055, 0))
+        r = PIVOT + turn(yaw) @ Vector((-.23, .265, 0))
+        a, b = smooth(123, 134, f), smooth(153, 165, f)
+        h, pitch = phrasing([(120, 0, 34), (123, 0, 30), (130, 11, 27), (135, 20, 38),
+                             (143, 25, 44), (150, 23, 42), (157, 16, 31), (165, 0, 0)], f)
+        return start.lerp(r, a).lerp(end, b), (64*(1-a) + (yaw-14)*a)*(1-b) + 336*b, h/100, pitch
+    elif left:
+        p = PIVOT - turn(374) @ Vector((0, TOE.y, 0))
+        steps = [(169, p.x*100, p.y*100, 14), (179, *home)]
+        lifts = [(169, 0, 12), (174, 9, 15), (179, 0, 0)]
+    else:
+        steps = [(216, -24.5, 5.5, -24), (225, *home)]
+        lifts = [(216, 0, 0), (221, 5, 14), (225, 0, 0)]
+    x, y, angle = phrasing(steps, f)
+    h, pitch = phrasing(lifts, f)
+    return Vector((x/100, y/100, 0)), angle, h/100, pitch
+
+
+def sole_samples(ob, side):
+    """Talón en la tibia, puntera en el pie: medir ambos en la suela original."""
+    shin = ob.vertex_groups['shin.' + side].index
+    foot = ob.vertex_groups['foot.' + side].index
+    origin = Vector(BONES['foot.' + side][0])
+    for v in ob.data.vertices:
+        if v.co.z < .04 and any(g.group in (shin, foot) for g in v.groups):
+            w = sum(g.weight for g in v.groups if g.group == foot)
+            yield v.co - origin, w
+
+
+def victory_leg(P, side, hip, socket, yaw, spread, target):
+    ankle, angle, lift, foot = target
+    facing = turn(yaw, 0, 0).slerp(turn(angle), .5) @ turn(spread)
+    pole = facing @ Vector((0, -1, 0))
+    down = Vector((0, 0, -1))
+    # IK de dos segmentos. Corregir el plano de contacto según la deformación
+    # de los vértices, sin estirar huesos ni modificar los pesos del personaje.
+    for _ in range(6):
+        d = ankle - socket
+        length = min(d.length, L1 + L2 - .0001)
+        axis = d.normalized()
+        h = (L1*L1 - L2*L2 + length*length) / (2*length)
+        knee = axis*h + (pole - axis*pole.dot(axis)).normalized() * math.sqrt(max(0, L1*L1 - h*h))
+        thigh = down.rotation_difference(knee) @ facing
+        shin = down.rotation_difference(axis*length - knee) @ facing
+        low = min((shin @ co).z * (1-w) + (foot @ co).z * w for co, w in P.soles[side])
+        error = lift - (ankle.z + low)
+        if abs(error) < .00001:
+            break
+        ankle.z += error
+    orient(P, 'thigh.' + side, hip, thigh)
+    orient(P, 'shin.' + side, thigh, shin)
+    orient(P, 'foot.' + side, shin, foot)
+
+
+def pose_victory(P, f, intro):
+    if f == (60 if intro else 240):
+        f, intro = 0, False
+    x, y, drop, yaw, roll, cy, cp, cr, hy, hp, hr = phrasing(INTRO_BODY if intro else DANCE_BODY, f)
+    hip, chest, head = turn(yaw, 0, roll), turn(cy, cp, cr), turn(hy, hp, hr)
+    spine, neck = hip.slerp(chest, .52), chest.slerp(head, .37)
+    orient(P, 'hips', Quaternion(), hip)
+    orient(P, 'spine', hip, spine)
+    orient(P, 'chest', spine, chest)
+    orient(P, 'neck', chest, neck)
+    orient(P, 'head', neck, head)
+    head_pos = Vector((0, 0, .03)) + chest.inverted() @ neck @ Vector((0, 0, .11))
+    origin = Vector((x/100, y/100, .93 - drop/100))
+    targets = {}
+    for s, side in ((1, 'L'), (-1, 'R')):
+        victory_arm(P, side, s, f, intro, chest, chest.inverted() @ head, head_pos)
+        pos, angle, lift, pitch = foot_target(f, intro, s, yaw)
+        foot = turn(angle, pitch)
+        ankle = pos + turn(angle) @ Vector((0, TOE.y, lift)) - foot @ TOE
+        targets[side] = ankle, angle, lift, foot
+        # Bajar la pelvis si el paso agotaría la extensión de alguna rodilla.
+        socket = origin + hip @ Vector((s * LEG_X, 0, -.02))
+        delta = ankle - socket
+        limit = math.sqrt(max(0, LMAX*LMAX - delta.x*delta.x - delta.y*delta.y))
+        origin.z += min(0, delta.z + limit)
+    P.loc('hips', origin.x, origin.y, origin.z - .93)
+    for s, side in ((1, 'L'), (-1, 'R')):
+        socket = origin + hip @ Vector((s * LEG_X, 0, -.02))
+        spread = 6 if intro else phrasing([(0, 11), (40, 9), (60, 2), (115, 2), (120, 14),
+                                          (135, 1), (160, 3), (180, 15), (200, 15), (210, 32), (225, 11)], f)[0]
+        victory_leg(P, side, hip, socket, yaw, s * spread, targets[side])
+
+
 def build_actions(rig):
     P = Poser(rig)
+    P.soles = {side: list(sole_samples(bpy.data.objects["guardia"], side)) for side in ("L", "R")}
     rig.animation_data_create()
     clips = [("idle", 120, lambda f, n: pose_idle(P, f, n)),
              ("walk", 30, lambda f, n: gait(P, f, n, run=False)),     # 1,0 s, zancada 1,4 m -> 1,4 m/s
              ("run", 18, lambda f, n: gait(P, f, n, run=True)),       # 0,6 s, zancada 2,4 m -> 4 m/s
              ("sneak", 28, lambda f, n: gait_sneak(P, f, n)),         # 0,93 s, pasos de 0,6 m -> 1,3 m/s
              ("caught", 30, lambda f, n: pose_caught(P, f, n)),       # 1 s, una vez
-             ("stab", 10, lambda f, n: pose_stab(P, f, n))]           # 0,33 s, una vez; impacto en el 5
+             ("stab", 10, lambda f, n: pose_stab(P, f, n)),           # 0,33 s, una vez; impacto en el 5
+             ("dance_intro", 60, lambda f, n: pose_victory(P, f, True)),
+             ("dance", 240, lambda f, n: pose_victory(P, f, False))]
     acts = []
     for name, n, fn in clips:
         act = bpy.data.actions.new(name)
         act.use_fake_user = True
         rig.animation_data.action = act
+        prev = {}
         for f in range(n + 1):
             P.reset()
             fn(f, n)
+            if name.startswith("dance"):
+                # Misma rama de cuaternión entre muestras, incluso al cruzar 180°.
+                for bone in rig.pose.bones:
+                    q = bone.rotation_quaternion
+                    if bone.name in prev and prev[bone.name].dot(q) < 0:
+                        q.negate()
+                    prev[bone.name] = q.copy()
             P.key(f)
         for fc in iter_fcurves(act):
             for kp in fc.keyframe_points:
                 kp.interpolation = "LINEAR"
         act.use_frame_range = True
         act.frame_start, act.frame_end = 0, n
-        act.use_cyclic = name not in ("caught", "stab")
+        act.use_cyclic = name not in ("caught", "stab", "dance_intro")
         acts.append(act)
     for act in acts:
         tr = rig.animation_data.nla_tracks.new()
@@ -1196,9 +1558,10 @@ def main():
     mod = ob.modifiers.new("Armature", "ARMATURE")
     mod.object = rig
     acts = build_actions(rig)
-    sc.frame_start, sc.frame_end = 0, 120
+    sc.frame_start, sc.frame_end = 0, 240
 
     os.makedirs(os.path.dirname(opt["blend"]), exist_ok=True)
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=opt["blend"])
     tris = sum(len(p.vertices) - 2 for p in me.polygons)
     print("@@BUILD@@", dict(tris=tris, verts=len(me.vertices), bones=len(rig.data.bones),

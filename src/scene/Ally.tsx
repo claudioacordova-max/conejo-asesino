@@ -1,8 +1,23 @@
 import { useAnimations, useGLTF } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { CanvasTexture, DoubleSide, Group, LoopOnce, LoopRepeat, Mesh, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, type AnimationAction } from 'three'
-import { ALLY, ally, allyTick, faceSpot, type AllyEnemy } from '../game/ally'
+import {
+  AdditiveBlending,
+  CanvasTexture,
+  CylinderGeometry,
+  DoubleSide,
+  Group,
+  LoopOnce,
+  LoopRepeat,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  PlaneGeometry,
+  SRGBColorSpace,
+  type AnimationAction,
+} from 'three'
+import { ALLY, ally, allyTick, faceSpot, gift, type AllyEnemy } from '../game/ally'
+import { VICTORY, WINDOW, beatAt, ending } from '../game/ending'
 import { allyKnockDown, isStunned } from '../game/combat'
 import { HIDE_SPOTS, mulberry32 } from '../game/level'
 import type { AllyKind } from '../game/items'
@@ -10,7 +25,9 @@ import { brains, type CreatureName } from '../game/perception'
 import { creatures, playerPosition } from '../game/senses'
 import { isLive, useGame } from '../game/store'
 import { zoneAt } from '../game/zones'
+import { allyHelped } from './Ending'
 import { addGlowingEyes, type Eye } from './eyes'
+import { glowTexture } from './textures'
 
 // The run's ally (GAME.md, «Aliados»): the fox or the dog, only the one drawn (its GLB is loaded only then). Its
 // behaviour is game/ally.ts; this draws it, plays its clips and hangs its drawn face beside the room's busiest door.
@@ -59,6 +76,7 @@ function AllyBody({ kind }: { kind: AllyKind }) {
   }, [actions])
 
   useLayoutEffect(() => {
+    if (root.current) root.current.rotation.order = 'YXZ' // the gesture nods about its own x axis
     root.current?.position.set(ally.x, 0, ally.z)
     root.current?.rotation.set(0, ally.facing, 0)
     lastStrike.current = -Infinity
@@ -97,10 +115,23 @@ function AllyBody({ kind }: { kind: AllyKind }) {
         guard: playerPosition,
         enemies,
         knockDown: allyKnockDown,
+        guardHidden: spot !== null,
+        giveCell: () => useGame.getState().giftCell(),
       })
     }
+    // Victory: if it helped, it says goodbye from a facade window, moving to the beat (game/ending.ts WINDOW).
+    if (ending.kind === 'victoria' && ending.t >= VICTORY.building && allyHelped()) {
+      const b = beatAt(ending.t)
+      const bob = ending.reduced ? 0 : 0.05 * b.pulse
+      g.position.set(WINDOW.x, WINDOW.sill - 0.85 * WINDOW.scale + bob, WINDOW.z)
+      g.rotation.set(0, b.beat < 0 || ending.reduced ? 0 : 0.18 * Math.sin(((b.beat % 2) + b.phase) * Math.PI), 0)
+      g.scale.setScalar(WINDOW.scale)
+      play('idle')
+      return
+    }
+    g.scale.setScalar(1)
     g.position.set(ally.x, 0, ally.z)
-    g.rotation.y = ally.facing
+    g.rotation.set(ally.state === 'dando' ? giftNod(state.elapsed) : 0, ally.facing, 0)
     if (state.screen === 'paused') return
 
     if (ally.state === 'golpeando') {
@@ -112,7 +143,8 @@ function AllyBody({ kind }: { kind: AllyKind }) {
         if (current.current !== a) current.current?.fadeOut(0.08)
         current.current = a
       }
-    } else if (ally.state === 'descansando') play(actions.stun ? 'stun' : 'idle', actions.stun ? 1 : 0.3)
+    } else if (ally.state === 'dando') play('idle')
+    else if (ally.state === 'descansando') play(actions.stun ? 'stun' : 'idle', actions.stun ? 1 : 0.3)
     else if (ally.moving > 0.05) {
       if (ally.state === 'acercandose') play('run', Math.max(0.5, ally.moving / CLIP_RUN_SPEED))
       else play('walk', Math.max(0.5, ally.moving / CLIP_WALK_SPEED))
@@ -122,6 +154,49 @@ function AllyBody({ kind }: { kind: AllyKind }) {
   return (
     <group ref={root}>
       <primitive object={scene} />
+    </group>
+  )
+}
+
+/** The gesture while giving the battery: a short nod and lean toward the guard (rad about x). */
+function giftNod(now: number): number {
+  const t = now - (gift.startAt ?? now)
+  const u = Math.min(1, Math.max(0, t / ALLY.giftGesture))
+  return 0.22 * Math.sin(Math.PI * u) * (t < ALLY.giftThrow ? 1 : 0.7)
+}
+
+// ---- The battery in the air (stage 19) ----------------------------------------------------------------------------
+// From the ally's hand to the guard in an arc, glowing a little; the store adds it when it lands (game/ally.ts).
+const cellGeo = new CylinderGeometry(0.035, 0.035, 0.12, 10)
+const glowGeo = new PlaneGeometry(0.5, 0.5)
+function FlyingCell() {
+  const group = useRef<Group>(null)
+  const glow = useRef<Mesh>(null)
+  const cell = useRef<Mesh>(null)
+  const mats = useMemo(
+    () => ({
+      body: new MeshStandardMaterial({ color: '#1b1b1d', roughness: 0.5, metalness: 0.3, emissive: '#b8642a', emissiveIntensity: 0.25 }),
+      glow: new MeshBasicMaterial({ map: glowTexture(), color: '#ffc46b', transparent: true, opacity: 0.55, blending: AdditiveBlending, depthWrite: false }),
+    }),
+    [],
+  )
+  useFrame(({ camera }) => {
+    const g = group.current
+    if (!g) return
+    const now = useGame.getState().elapsed
+    const flying = gift.flyAt !== null && ending.kind === null
+    g.visible = flying
+    if (!flying) return
+    const u = Math.min(1, Math.max(0, (now - gift.flyAt!) / ALLY.giftFlight))
+    const to = playerPosition
+    g.position.set(gift.from.x + (to.x - gift.from.x) * u, 1.15 + Math.sin(Math.PI * u) * 0.7, gift.from.z + (to.z - gift.from.z) * u)
+    cell.current?.rotation.set(u * 9, u * 4, 0) // tumbles in the air
+    glow.current?.quaternion.copy(camera.quaternion)
+  })
+  return (
+    <group ref={group} visible={false}>
+      <mesh ref={cell} geometry={cellGeo} material={mats.body} />
+      <mesh ref={glow} geometry={glowGeo} material={mats.glow} />
     </group>
   )
 }
@@ -281,6 +356,7 @@ export default function Ally() {
     <>
       <DrawnFace kind={kind} room={room} />
       <AllyBody key={kind} kind={kind} />
+      <FlyingCell />
     </>
   )
 }

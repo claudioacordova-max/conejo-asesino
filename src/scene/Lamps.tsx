@@ -14,6 +14,7 @@ import {
   SphereGeometry,
 } from 'three'
 import { LAMPS, WALL_H, isBlocked, worldToCell, type Lamp } from '../game/level'
+import { endingFx } from '../game/ending'
 import { flicker, lightClock } from '../game/light'
 import { useGame } from '../game/store'
 import { playerPosition } from './Player'
@@ -131,7 +132,12 @@ export default function Lamps() {
   const heads = useInstances(street.length, (o, i) => o.position.set(street[i].x, street[i].y + 0.08, street[i].z))
 
   // Bulbs, beams and pools: per lit lamp, with colour updated for flickering ones.
-  const bulbs = useInstances(lit.length, (o, i) => o.position.set(lit[i].l.x, lit[i].l.y - 0.07, lit[i].l.z))
+  // (The entrance lamp's bulb stays hidden: it would poke out through the building sign.)
+  const bulbs = useInstances(lit.length, (o, i) => {
+    const { l } = lit[i]
+    o.position.set(l.x, l.y - 0.07, l.z)
+    o.scale.setScalar(l.kind === 'door' ? 0 : 1)
+  })
   const beamLamps = lit.filter(({ l }) => style(l).beamBottom > 0)
   const beams = useInstances(beamLamps.length, (o, i) => {
     const { l } = beamLamps[i]
@@ -151,6 +157,7 @@ export default function Lamps() {
   const wanted = useRef<number[]>([])
   const sinceAssign = useRef(REASSIGN_EVERY)
   const color = useMemo(() => new Color(), [])
+  const lastPulse = useRef(1)
 
   useFrame(({ clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1)
@@ -197,19 +204,25 @@ export default function Lamps() {
       light.position.set(l.x, l.y - 0.25, l.z)
       light.distance = s.distance
       light.color.copy(l.kind === 'street' ? STREET : WARM)
-      light.intensity = s.intensity * slot.level * (l.flicker ? flicker(t, slot.lamp) : 1)
+      // The dance makes every lamp beat (endingFx.lampPulse; 1 otherwise).
+      light.intensity = s.intensity * slot.level * (l.flicker ? flicker(t, slot.lamp) : 1) * endingFx.lampPulse
     })
 
-    // Flickering lamps also dim their bulb, beam and pool.
+    // Flickering lamps also dim their bulb, beam and pool; the dance's beat brightens them all.
+    const pulse = endingFx.lampPulse
+    const beating = pulse !== 1 || lastPulse.current !== 1
+    lastPulse.current = pulse
     lit.forEach(({ l, i }, k) => {
-      if (!l.flicker) return
-      const f = flicker(t, i)
+      if (!l.flicker && !beating) return
+      const f = (l.flicker ? flicker(t, i) : 1) * pulse
       bulbs.current?.setColorAt(k, color.setScalar(f))
       pools.current?.setColorAt(k, color.setScalar(f))
       const b = beamLamps.findIndex((e) => e.i === i)
       if (b >= 0) beams.current?.setColorAt(b, color.setScalar(f))
     })
     for (const m of [bulbs.current, pools.current, beams.current]) if (m?.instanceColor) m.instanceColor.needsUpdate = true
+    // The defeat's top view: the hanging lamps go with the ceiling.
+    for (const m of [cords.current, shades.current, bulbs.current, beams.current]) if (m) m.visible = !endingFx.hideCeiling
   })
 
   // Instance colours start white so flicker can scale them.

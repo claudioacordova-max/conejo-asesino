@@ -10,7 +10,9 @@ import {
   type SoundId,
   type SoundLog,
 } from '../audio/engine'
-import { ALLY, ally, allyReady } from '../game/ally'
+import { ALLY, ally, allyReady, gift } from '../game/ally'
+import { DEFEAT, PHASE_LABEL, VICTORY, beatAt, ending, phaseNow, startDance, startVictory } from '../game/ending'
+import { musicPosition } from '../audio/engine'
 import { BATTERY, beamFactor } from '../game/battery'
 import { beam } from '../game/controls'
 import { ALLY_KINDS, ALLY_ROOMS, allyForce, type AllyKind, type AllyRoom } from '../game/items'
@@ -393,6 +395,7 @@ const ALLY_STATE_LABEL: Record<string, string> = {
   golpeando: 'golpeando',
   volviendo: 'volviendo',
   descansando: 'descansando',
+  dando: 'dándote la pila',
 }
 
 function AlliesTab() {
@@ -489,6 +492,19 @@ function AlliesTab() {
       <div className="dev-sound-row">
         <button type="button" className="dev-small" onClick={restart}>
           reiniciar la partida
+        </button>
+      </div>
+      <dl>
+        <dt>pila del aliado</dt>
+        <dd className={s.allyGave ? 'dev-yes' : gift.pending ? 'dev-warn' : ''}>
+          {s.allyGave ? 'dada' : gift.flyAt !== null ? 'en el aire' : ally.state === 'dando' ? 'gesto' : gift.pending ? 'pendiente (te vio ocupado)' : 'sin dar'}
+        </dd>
+        <dt>pila, último</dt>
+        <dd>{gift.last || '—'}</dd>
+      </dl>
+      <div className="dev-sound-row">
+        <button type="button" className="dev-small" disabled={s.allyGave || gift.flyAt !== null} onClick={() => (gift.force = true)}>
+          dar la pila ahora
         </button>
       </div>
       <div className="dev-params">
@@ -654,6 +670,78 @@ function SoundTab() {
   )
 }
 
+// ---- Endings (stage 20) ----------------------------------------------------------------------------------------
+function ensurePlaying() {
+  const s = useGame.getState()
+  if (s.screen !== 'playing' || s.outcome !== null) s.start()
+  useGame.setState({ phase: 'inside' })
+}
+function launchVictory(dance: boolean) {
+  ensurePlaying()
+  // From the doorway, wherever the guard is (the cinematic starts there).
+  if (dance) startDance({ x: 0, z: 0.6 })
+  else startVictory({ x: 0, z: 0.6 })
+  useGame.setState({ hasKey: true, outcome: 'won', screen: 'gameover', hiddenIn: null })
+}
+function launchDefeat(n: CreatureName) {
+  ensurePlaying()
+  if (useGame.getState().hiddenIn !== null) useGame.setState({ hiddenIn: null })
+  useGame.getState().caught(n)
+}
+
+function EndingsTab() {
+  const phase = phaseNow()
+  const music = musicPosition()
+  const b = ending.kind === 'victoria' ? beatAt(ending.t) : null
+  return (
+    <div className="dev-allies">
+      <dl>
+        <dt>final</dt>
+        <dd>{ending.kind ?? '—'}</dd>
+        <dt>fase</dt>
+        <dd className={phase ? 'dev-yes' : ''}>{phase ? `${phase} · ${PHASE_LABEL[phase]}` : '—'}</dd>
+        <dt>tiempo de escena</dt>
+        <dd>{ending.kind ? `${ending.t.toFixed(2)} s${ending.skipped ? ' (saltada)' : ''}` : '—'}</dd>
+        <dt>reloj</dt>
+        <dd>{ending.kind === 'victoria' && ending.musicFrom !== null ? `música (AudioContext) ${music?.toFixed(2) ?? '—'} s` : ending.kind ? 'render' : '—'}</dd>
+        {b && b.beat >= 0 && (
+          <>
+            <dt>pulso</dt>
+            <dd>
+              {b.beat + 1} de 16 · fotograma {Math.floor((Math.max(0, ending.t - VICTORY.dance) % 8) * 30)}
+            </dd>
+          </>
+        )}
+        {ending.kind === 'derrota' && (
+          <>
+            <dt>atrapado por</dt>
+            <dd>{ending.caughtBy}</dd>
+            <dt>botones</dt>
+            <dd>{ending.t >= DEFEAT.buttons ? 'visibles' : `a los ${DEFEAT.buttons} s`}</dd>
+          </>
+        )}
+        <dt>movimiento reducido</dt>
+        <dd>{ending.reduced ? 'sí' : 'no'}</dd>
+      </dl>
+      <div className="dev-sound-row">
+        <button type="button" className="dev-small" onClick={() => launchVictory(false)}>
+          victoria
+        </button>
+        <button type="button" className="dev-small" onClick={() => launchVictory(true)}>
+          baile directo
+        </button>
+      </div>
+      <div className="dev-sound-row">
+        {NAMES.map((n) => (
+          <button key={n} type="button" className="dev-small" onClick={() => launchDefeat(n)}>
+            derrota: {n}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export const DEV_TABS: DevTab[] = [
   { id: 'criaturas', label: 'Criaturas', render: () => <CreaturesTab /> },
   { id: 'guardia', label: 'Guardia', render: () => <GuardTab /> },
@@ -661,6 +749,7 @@ export const DEV_TABS: DevTab[] = [
   { id: 'luz', label: 'Luz', render: () => <LightTab /> },
   { id: 'manada', label: 'Manada', render: () => <PackTab /> },
   { id: 'aliados', label: 'Aliados', render: () => <AlliesTab /> },
+  { id: 'finales', label: 'Finales', render: () => <EndingsTab /> },
   { id: 'parametros', label: 'Parámetros', render: () => <ParamsTab /> },
   { id: 'registro', label: 'Registro', render: () => <LogTab /> },
 ]

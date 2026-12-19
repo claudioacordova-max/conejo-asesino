@@ -1,6 +1,7 @@
 import { useFrame, useThree } from '@react-three/fiber'
 import { useRef } from 'react'
 import type { DirectionalLight, Fog, HemisphereLight } from 'three'
+import { endingFx } from '../game/ending'
 import { useGame } from '../game/store'
 import Lamps from './Lamps'
 import Level from './Level'
@@ -21,17 +22,20 @@ function Ambient() {
   const scene = useThree((s) => s.scene)
   useFrame((_, delta) => {
     const state = useGame.getState()
-    const street = state.phase === 'street'
+    // The endings (game/ending.ts endingFx): street light for the victory, a readable room from above after a defeat.
+    const street = state.phase === 'street' || endingFx.street
     const k = Math.min(1, delta * 2)
     // Changing fog numbers needs no shader recompile.
     const fog = scene.fog as Fog | null
     if (fog) {
       const on = state.flashlightOn && state.battery > 0
-      fog.near += ((on ? FOG_NEAR.on : FOG_NEAR.off) - fog.near) * Math.min(1, delta * 3)
-      fog.far += ((on ? FOG_FAR.on : FOG_FAR.off) - fog.far) * Math.min(1, delta * 3)
+      const want = endingFx.fog ?? { near: on ? FOG_NEAR.on : FOG_NEAR.off, far: on ? FOG_FAR.on : FOG_FAR.off }
+      fog.near += (want.near - fog.near) * Math.min(1, delta * 3)
+      fog.far += (want.far - fog.far) * Math.min(1, delta * 3)
     }
     if (moon.current) moon.current.intensity += ((street ? MOON : 0) - moon.current.intensity) * k
-    if (sky.current) sky.current.intensity += ((street ? AMBIENT.street : AMBIENT.inside) - sky.current.intensity) * k
+    const skyWant = endingFx.sky ?? (street ? AMBIENT.street : AMBIENT.inside)
+    if (sky.current) sky.current.intensity += (skyWant - sky.current.intensity) * k
   })
   return (
     <>

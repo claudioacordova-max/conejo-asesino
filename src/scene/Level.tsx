@@ -32,6 +32,7 @@ import {
   isStreetChar,
   mulberry32,
 } from '../game/level'
+import { doorAngle, ending, endingFx } from '../game/ending'
 import { entranceClosed, useGame } from '../game/store'
 import {
   asphaltTexture,
@@ -284,6 +285,10 @@ function Papers() {
 // Main entrance: two leaves hinged at the doorway sides, open inward at the start; they swing shut once inside.
 const LEAF_W = (ENTRANCE.maxX - ENTRANCE.minX) / 2
 const leafGeometry = new BoxGeometry(LEAF_W - 0.04, ENTRANCE_TOP - 0.02, 0.07)
+// A dark glass pane in each leaf, on both faces: behind it the creatures' eyes glow after the victory's slam.
+const PANE = { w: 0.92, h: 0.52, y: 1.9 }
+const paneGeometry = new PlaneGeometry(PANE.w, PANE.h)
+const paneMaterial = new MeshStandardMaterial({ color: '#0b0c0f', roughness: 0.15, metalness: 0.4 })
 
 function EntranceDoor() {
   const left = useRef<Group>(null)
@@ -299,7 +304,9 @@ function EntranceDoor() {
   useFrame((_, delta) => {
     const closed = entranceClosed(useGame.getState())
     const goal = closed ? 0 : Math.PI / 2
-    angle.current += (goal - angle.current) * Math.min(1, delta * 5)
+    // The victory slams it shut on the creatures (game/ending.ts).
+    if (ending.kind === 'victoria') angle.current = doorAngle(ending.t)
+    else angle.current += (goal - angle.current) * Math.min(1, delta * 5)
     if (left.current) left.current.rotation.y = angle.current
     if (right.current) right.current.rotation.y = -angle.current
   })
@@ -309,9 +316,13 @@ function EntranceDoor() {
     <>
       <group ref={left} position={[ENTRANCE.minX, 0, z]}>
         <mesh geometry={leafGeometry} material={mat} position={[LEAF_W / 2, ENTRANCE_TOP / 2, 0]} />
+        <mesh geometry={paneGeometry} material={paneMaterial} position={[LEAF_W / 2, PANE.y, 0.037]} />
+        <mesh geometry={paneGeometry} material={paneMaterial} position={[LEAF_W / 2, PANE.y, -0.037]} rotation={[0, Math.PI, 0]} />
       </group>
       <group ref={right} position={[ENTRANCE.maxX, 0, z]}>
         <mesh geometry={leafGeometry} material={mat} position={[-LEAF_W / 2, ENTRANCE_TOP / 2, 0]} />
+        <mesh geometry={paneGeometry} material={paneMaterial} position={[-LEAF_W / 2, PANE.y, 0.037]} />
+        <mesh geometry={paneGeometry} material={paneMaterial} position={[-LEAF_W / 2, PANE.y, -0.037]} rotation={[0, Math.PI, 0]} />
       </group>
     </>
   )
@@ -323,6 +334,11 @@ export default function Level() {
   const geometry = useMemo(buildLevelGeometry, [])
   const materials = useLevelMaterials()
   const sign = useMemo(() => signTexture(BUILDING_NAME), [])
+  // The defeat's top view: the ceiling goes once the camera rises past it (visibility only, no recompile).
+  useFrame(() => {
+    const ceiling = materials[M.ceiling]
+    if (ceiling.visible === endingFx.hideCeiling) ceiling.visible = !endingFx.hideCeiling
+  })
 
   return (
     <>

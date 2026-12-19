@@ -19,6 +19,7 @@ import {
   voiceFor,
   type VoiceMemory,
 } from './cues'
+import { MUSIC, playStep } from './music'
 import * as S from './sounds'
 
 // Sound engine: one Web Audio context, created and resumed on the first touch or key (mobile browsers require a
@@ -52,8 +53,10 @@ export type SoundId =
   | 'pila-agotada'
   | 'aliado-zarpazo'
   | 'aliado-embestida'
+  | 'portazo'
+  | 'golpe-puerta'
 
-type PlayArgs = { pitch: number; running: boolean }
+type PlayArgs = { pitch: number; running: boolean; level: number }
 type SoundDef = {
   label: string
   positional: boolean // creature sounds: placed in 3D
@@ -100,6 +103,9 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
       S.slash(k, o, t + 0.36)
     },
   },
+  // The endings (stage 20): the main door slamming shut on the creatures, and their blows on it, fading.
+  portazo: { label: 'portazo (victoria)', positional: false, peak: 1, play: (k, o, t) => S.doorSlam(k, o, t) },
+  'golpe-puerta': { label: 'golpes en la puerta', positional: false, peak: 0.6, play: (k, o, t, a) => S.doorKnock(k, o, t, a.level) },
 }
 
 const AMBIENCE_LEVEL = 0.05 // building hum and fluorescent buzz: well under the sneaking steps' peak
@@ -282,7 +288,7 @@ export function nearGuard(side: number, ahead: number): Point {
 
 // ---- Playing -------------------------------------------------------------------------------------------------------
 
-type PlayOptions = { at?: Point; creature?: CreatureName; running?: boolean; origin?: string }
+type PlayOptions = { at?: Point; creature?: CreatureName; running?: boolean; origin?: string; level?: number }
 
 /** Plays a sound now. Returns false when the context is not running (locked, paused or hidden): nothing is queued. */
 export function playSound(id: SoundId, o: PlayOptions = {}): boolean {
@@ -317,7 +323,7 @@ export function playSound(id: SoundId, o: PlayOptions = {}): boolean {
     p.connect(out)
     out = p
   }
-  def.play(kit, out, t, { pitch: o.creature ? VOICE_PITCH[o.creature] : 1, running: o.running ?? false })
+  def.play(kit, out, t, { pitch: o.creature ? VOICE_PITCH[o.creature] : 1, running: o.running ?? false, level: o.level ?? 1 })
 
   const log: SoundLog = {
     id,
@@ -355,6 +361,62 @@ export function creatureStep(name: CreatureName, at: Point, running: boolean) {
   if (Math.hypot(at.x - playerPosition.x, at.z - playerPosition.z) > CREATURE_STEP_RANGE) return
   if (playSound('paso-criatura', { at, creature: name, running })) audioState.creatureSteps++
 }
+
+// ---- Music (the victory dance) -------------------------------------------------------------------------------------
+// One clock: the AudioContext's. The music's position drives the dance (game/ending.ts advanceEnding); without a running
+// context (no gesture yet, suspended) there is no position and the dance runs on the render clock. Muted, the context
+// still runs: the music is silent through the master volume and still keeps the time.
+
+let music: { gain: GainNode; origin: number; next: number; timer: ReturnType<typeof setInterval> } | null = null
+const LOOKAHEAD = 0.12 // s of notes scheduled ahead
+
+/** Starts the music at position `from` (s since the pick-up bar started). Restarts it if it was playing. */
+export function startMusic(from: number): boolean {
+  stopMusic()
+  const c = ctx
+  if (!c || !kit || !master || c.state !== 'running') return false
+  const k = kit
+  const g = new GainNode(c, { gain: MUSIC.level })
+  g.connect(master)
+  const begin = c.currentTime + 0.03
+  const origin = begin - Math.max(0, from)
+  const m = { gain: g, origin, next: Math.ceil((begin - origin) / MUSIC.step - 1e-6), timer: 0 as unknown as ReturnType<typeof setInterval> }
+  const pump = () => {
+    if (c.state !== 'running') return
+    const horizon = c.currentTime + LOOKAHEAD
+    for (;;) {
+      const at = m.origin + m.next * MUSIC.step
+      if (at > horizon) break
+      if (at >= c.currentTime - 0.005) playStep(k, g, m.next, Math.max(at, c.currentTime))
+      m.next++
+    }
+  }
+  m.timer = setInterval(pump, 25)
+  music = m
+  pump()
+  debugLog(useGame.getState().elapsed, () => `música: empieza en ${from.toFixed(2)} s`)
+  return true
+}
+
+export function stopMusic() {
+  if (!music) return
+  clearInterval(music.timer)
+  const g = music.gain
+  if (ctx) {
+    g.gain.setTargetAtTime(0, ctx.currentTime, 0.04)
+    setTimeout(() => g.disconnect(), 400)
+  } else g.disconnect()
+  music = null
+}
+
+/** The music's position (s since the pick-up bar started) on the AudioContext clock, or null without running audio. */
+export function musicPosition(): number | null {
+  if (!music || !ctx || ctx.state !== 'running') return null
+  return Math.max(0, ctx.currentTime - music.origin)
+}
+
+export const musicPlaying = () => music !== null
+export const audioRunning = () => !!ctx && ctx.state === 'running'
 
 // ---- Wiring --------------------------------------------------------------------------------------------------------
 
@@ -410,6 +472,8 @@ export function initAudio() {
   useGame.subscribe((s, prev) => {
     if (s.screen !== prev.screen) applyRunState()
     updateAmbience()
+    // The music stops on leaving the ending: a new run or the title.
+    if (s.run !== prev.run || (s.screen === 'title' && prev.screen !== 'title')) stopMusic()
     if (s.run !== prev.run) {
       for (const k of Object.keys(voiceMemory)) delete voiceMemory[k as CreatureName]
       for (const k of Object.keys(lastCall)) delete lastCall[k as CreatureName]
@@ -423,7 +487,9 @@ export function initAudio() {
       else playSound(s.flashlightOn ? 'linterna-on' : 'linterna-off')
     }
     // A battery picked up, or a spare put in when the charge was out.
-    if (sameRun && (s.cellsTaken.length > prev.cellsTaken.length || s.spareCells < prev.spareCells)) playSound('pila')
+    // Also the ally's battery reaching the guard (stage 19).
+    if (sameRun && (s.cellsTaken.length > prev.cellsTaken.length || s.spareCells < prev.spareCells || (s.allyGave && !prev.allyGave)))
+      playSound('pila')
     // Low battery: a short buzz when the charge falls under the threshold, then now and then while the light is on.
     if (s.run !== prev.run) lowWarnAt = -Infinity
     const low = s.flashlightOn && s.battery > 0 && s.battery < BATTERY.low && s.screen === 'playing'

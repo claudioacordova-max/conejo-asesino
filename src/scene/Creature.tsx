@@ -1,12 +1,13 @@
 import { useAnimations, useGLTF } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { Group, LoopOnce, Mesh, type AnimationAction } from 'three'
+import { AdditiveBlending, CircleGeometry, Group, LoopOnce, Mesh, MeshBasicMaterial, type AnimationAction } from 'three'
 import { clipPhase, crossedHalf } from '../audio/cues'
 import { creatureStep } from '../audio/engine'
 import { randomWalkable, stepToward } from '../game/chase'
 import { ATTACK_HIT_TIME, ATTACK_REACH, ATTACK_START, isStunned, stunnedBy } from '../game/combat'
 import { debugLog } from '../game/debug'
+import { BACKGROUND_PATROL_RADIUS, DEFEAT, creatureVictory, ending, endingFx } from '../game/ending'
 import { ENTRANCE, HIDE_SPOTS, KEY_SPOTS, cellCenter, lineOfSight, type HideKind, type Point } from '../game/level'
 import { gateGoal, gateHolds, pack, packTick, patrolGoal, searchGoal } from '../game/pack'
 import {
@@ -24,6 +25,10 @@ import { CHECK_RADIUS, creatures, playerPosition } from '../game/senses'
 import { isLive, useGame } from '../game/store'
 import { addGlowingEyes, type Eye } from './eyes'
 import { lightenSteel } from './knife'
+import { glowTexture } from './textures'
+
+// After a defeat, seen from above: a red dot over each creature so its eyes read from that height (game/ending.ts).
+const dotGeo = new CircleGeometry(0.22, 16).rotateX(-Math.PI / 2)
 
 // Creatures modelled in Blender (art-source/<name>/build_<name>.py). Each waits in its room, then patrols the building
 // along the grid paths (game/chase.ts). What they see and hear, and the alert modes, are in game/perception.ts:
@@ -112,6 +117,13 @@ export default function Creature({ name }: { name: CreatureName }) {
   const stepPhase = useRef(0)
   const run = useGame((s) => s.run)
   const cfg = CREATURES[name]
+  const bgGoal = useRef<Point | null>(null) // background patrol after a defeat
+  const dot = useMemo(
+    () =>
+      new MeshBasicMaterial({ map: glowTexture(), color: '#ff4a2e', transparent: true, opacity: 0, blending: AdditiveBlending, fog: false, depthWrite: false }),
+    [],
+  )
+  const dotMesh = useRef<Mesh>(null)
 
   useMemo(() => {
     scene.traverse((o) => {
@@ -135,6 +147,7 @@ export default function Creature({ name }: { name: CreatureName }) {
     root.current?.rotation.set(0, Math.PI, 0)
     positions[name] = { x: cfg.spawn.x, z: cfg.spawn.z, awake: false }
     brains[name] = newBrain(cfg.spawn, Math.PI)
+    bgGoal.current = null
   }, [run, cfg, name])
 
   const play = (clip: string, timeScale = 1) => {
@@ -171,15 +184,63 @@ export default function Creature({ name }: { name: CreatureName }) {
     play('idle')
   }
 
+  // Walks from one random cell nearby to another at patrol speed, on the scene's own clock (the game's is stopped).
+  const backgroundPatrol = (g: Group, delta: number) => {
+    const p = g.position
+    const goal = bgGoal.current
+    if (!goal || Math.hypot(goal.x - p.x, goal.z - p.z) < REACHED) bgGoal.current = randomWalkable(p, BACKGROUND_PATROL_RADIUS)
+    const target = stepToward(p, bgGoal.current!)
+    const b = brains[name]
+    if (!target) {
+      bgGoal.current = null
+      play('idle')
+      return
+    }
+    const speed = PARAMS.creatureWalk
+    const mx = target.x - p.x
+    const mz = target.z - p.z
+    const len = Math.hypot(mx, mz)
+    if (len > 1e-4) {
+      const step = Math.min(len, speed * delta)
+      p.x += (mx / len) * step
+      p.z += (mz / len) * step
+      const diff = Math.atan2(Math.sin(Math.atan2(mx, mz) - g.rotation.y), Math.cos(Math.atan2(mx, mz) - g.rotation.y))
+      g.rotation.y += diff * Math.min(1, TURN_RATE * delta)
+    }
+    positions[name] = { x: p.x, z: p.z, awake: false }
+    if (b) b.speed = speed
+    play('walk', speed / CLIP_WALK_SPEED)
+  }
+
   useFrame((_, rawDelta) => {
     const g = root.current
     if (!g) return
     const delta = Math.min(rawDelta, 0.1)
     const state = useGame.getState()
 
-    if (state.outcome === 'caught') {
-      if (state.caughtBy === name) play('attack')
+    // The endings (game/ending.ts). Victory: put on stage wherever they were (asleep, knocked down or far away), they
+    // run up to the main door that shuts in their faces. Defeat: the blow, then they patrol in the background until
+    // the next run, harmless (no perception, no blow).
+    const dotOn = ending.kind === 'derrota' && endingFx.hideCeiling
+    dot.opacity += ((dotOn ? 0.95 : 0) - dot.opacity) * Math.min(1, delta * 3)
+    if (dotMesh.current) dotMesh.current.visible = dot.opacity > 0.01
+    if (ending.kind === 'victoria') {
+      const pose = creatureVictory(name, ending.t)
+      g.position.set(pose.x, 0, pose.z)
+      g.rotation.y = pose.facing
+      positions[name] = { x: pose.x, z: pose.z, awake: false }
+      if (pose.clip === 'run') play('run', Math.max(0.6, pose.speed / CLIP_RUN_SPEED))
       else play('idle')
+      return
+    }
+    if (state.outcome === 'caught' || ending.kind === 'derrota') {
+      const t = ending.kind === 'derrota' ? ending.t : 0
+      if (t < DEFEAT.hold) {
+        if (state.caughtBy === name) play('attack')
+        else play('idle')
+        return
+      }
+      backgroundPatrol(g, delta)
       return
     }
     const awake = state.phase === 'inside' && state.elapsed >= cfg.wakeAfter
@@ -379,6 +440,7 @@ export default function Creature({ name }: { name: CreatureName }) {
   return (
     <group ref={root}>
       <primitive object={scene} />
+      <mesh ref={dotMesh} geometry={dotGeo} material={dot} position={[0, 2.75, 0]} visible={false} renderOrder={3} />
     </group>
   )
 }
