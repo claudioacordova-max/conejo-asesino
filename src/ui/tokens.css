@@ -1,33 +1,65 @@
-/* Game UI tokens: reskin the game here without touching structure (shell.css). No external fonts. */
+/* Game UI tokens: the dark hallway style (approved 2026-12-23). Structure lives in shell.css.
+   Vollkorn (SIL OFL 1.1, public/fonts/OFL-Vollkorn.txt) is self-hosted; nothing loads from the network. */
+@font-face {
+  font-family: 'Vollkorn';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('/fonts/vollkorn-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Vollkorn';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('/fonts/vollkorn-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
 :root {
   /* One reference pixel: the UI is designed at 720px viewport height and scales with it (desktop target).
      Mobile targets override it with one stage design pixel (shell.css). */
   --ui-px: clamp(0.75px, calc(100dvh / 720), 1.75px);
 
-  --font-ui: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
-  --font-numeric: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --font-ui: 'Vollkorn', Georgia, 'Times New Roman', serif;
+  --font-display: 'Vollkorn', Georgia, 'Times New Roman', serif;
+  --font-numeric: 'Vollkorn', Georgia, serif;
 
-  --color-bg: #07080b;
-  --color-text: #f3f4f6;
-  --color-text-muted: #9a9490;
-  --color-accent: #c8263a;
-  --color-accent-strong: #e03a4e;
-  --color-on-accent: #fff4f4;
-  --color-focus: #fbbf24;
+  /* Ground: the hallway at night. Ink: worn bone cardboard. Action: dark teal. Warm light only for lamp things. */
+  --color-bg: #0e0c0b;
+  --color-text: #efe4cf;
+  --color-text-muted: #b8a990;
+  --color-bone: #cbb599;
+  --color-bone-line: rgb(203 181 153 / 0.62);
+  --color-bone-faint: rgb(203 181 153 / 0.3);
+  --color-teal: #143430;
+  --color-teal-strong: #1c463f;
+  --color-teal-line: #7cc2ad;
+  --color-warm: #ffd27a;
+  --color-alert: #ff9a6b;
+  --color-focus: #f4ead6;
 
-  --panel-bg: rgb(8 8 10 / 0.72);
-  --panel-border: rgb(200 38 58 / 0.3);
-  --panel-radius: 0.6em;
-  --scrim: rgb(0 0 0 / 0.65);
+  /* Fill of the display lettering (title, Pausa, endings): the crumpled cardboard plate. */
+  --display-fill: url('/ui/carton-letra.webp');
 
-  --button-bg: #1c1a1d;
-  --button-bg-hover: #2a2629;
-  --button-bg-active: #141214;
-  --button-border: #4a3a3e;
+  --panel-bg: rgb(14 12 11 / 0.74);
+  --panel-border: var(--color-bone-line);
+  --panel-radius: 0.3em;
+  --scrim: rgb(8 7 6 / 0.74);
+
+  --button-bg: rgb(16 14 12 / 0.84);
+  --button-bg-hover: rgb(34 30 26 / 0.9);
+  --button-bg-active: rgb(10 9 8 / 0.92);
+  --button-border: var(--color-bone-line);
   --button-text: var(--color-text);
-  --button-primary-bg: var(--color-accent);
-  --button-primary-bg-hover: var(--color-accent-strong);
-  --button-primary-text: var(--color-on-accent);
+  --button-primary-bg: var(--color-teal);
+  --button-primary-bg-hover: var(--color-teal-strong);
+  --button-primary-border: var(--color-teal-line);
+  --button-primary-text: #f4ead6;
   --button-disabled-opacity: 0.4;
 
   --space-xs: 0.25em;

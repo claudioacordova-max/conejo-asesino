@@ -107,13 +107,13 @@ function Victory() {
         </button>
       )}
       {ui.title && (
-        <h2 className="ending-title" aria-hidden="true">
+        <h2 className="ending-title display-title" aria-hidden="true">
           ESCAPASTE
         </h2>
       )}
       {ui.panel && (
-        <div className="ending-panel panel">
-          <h2 className="ending-panel-title">ESCAPASTE</h2>
+        <div className="ending-panel">
+          <h2 className="ending-panel-title display-title">ESCAPASTE</h2>
           <dl className="ending-facts">
             <dt>Tiempo</dt>
             <dd>{time}</dd>
@@ -136,8 +136,8 @@ function Defeat() {
         {text}.
       </p>
       {ui.panel && (
-        <div className="ending-panel panel">
-          <h2 className="ending-panel-title">{text}</h2>
+        <div className="ending-panel">
+          <h2 className="ending-panel-title display-title">{text}</h2>
           <EndButtons shown={ui.buttons} />
         </div>
       )}

@@ -31,7 +31,7 @@ export default function Hud() {
     <div className="hud">
       {hidden && <div className={`hide-view hide-view-${hideSpot.kind}`} aria-hidden="true" />}
 
-      {!caught && (
+      {!caught && !paused && (
         <div
           className={`hud-corner hud-top-center hud-prompt panel${hasKey ? ' hud-prompt-key' : ''}`}
           role="status"
@@ -61,9 +61,13 @@ export default function Hud() {
 
       {!caught && !paused && <FlashlightButton />}
 
-      {phase === 'inside' && !caught && (
+      {phase === 'inside' && !caught && !paused && (
         <div className="hud-corner hud-top-left hud-items" aria-label="Objetos">
-          {armed && <KnifeIcon />}
+          {armed && (
+            <span className="hud-item" aria-label="Cuchillo">
+              <KnifeIcon />
+            </span>
+          )}
           <BatteryMeter />
         </div>
       )}
@@ -92,7 +96,7 @@ function BatteryMeter() {
   const pct = Math.round(level * 100)
   return (
     <span
-      className={`hud-battery${low ? ' is-low' : ''}${level <= 0 ? ' is-empty' : ''}`}
+      className={`hud-item hud-battery${low ? ' is-low' : ''}${level <= 0 ? ' is-empty' : ''}`}
       role="meter"
       aria-label="Batería de la linterna"
       aria-valuemin={0}

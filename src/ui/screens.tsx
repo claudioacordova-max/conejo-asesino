@@ -8,10 +8,26 @@ import { isMobileTarget } from '../game/target'
 // mobile targets are touch first, so no autofocus ring and no keyboard hint.
 const autoFocus = !isMobileTarget
 
-function Screen({ label, children }: { label: string; children: ReactNode }) {
+// The display lettering: worn cardboard letters, one line per word when asked (the title sets two).
+function Display({ as: Tag, text, lines }: { as: 'h1' | 'h2'; text: string; lines?: boolean }) {
   return (
-    <section className="screen" aria-label={label}>
-      <div className="screen-panel panel">{children}</div>
+    <Tag className="display-title" aria-label={text}>
+      {lines
+        ? text.split(' ').map((word, i) => (
+            <span key={i} className="display-line" aria-hidden="true">
+              {word}
+            </span>
+          ))
+        : text}
+    </Tag>
+  )
+}
+
+function Screen({ label, variant, children }: { label: string; variant: string; children: ReactNode }) {
+  return (
+    <section className={`screen screen-${variant}`} aria-label={label}>
+      <div className="screen-grain" aria-hidden="true" />
+      <div className="screen-body">{children}</div>
     </section>
   )
 }
@@ -19,9 +35,9 @@ function Screen({ label, children }: { label: string; children: ReactNode }) {
 export function TitleScreen() {
   const start = useGame((s) => s.start)
   return (
-    <Screen label="Título">
-      {/* The generator sets <title>; the title screen reuses it. */}
-      <h1 className="screen-title">{document.title}</h1>
+    <Screen label="Título" variant="title">
+      {/* The generator sets <title>; the title screen reuses it, one word per line. */}
+      <Display as="h1" text={document.title} lines />
       <button type="button" className="ui-button ui-button-primary" autoFocus={autoFocus} onClick={start}>
         Jugar
       </button>
@@ -38,8 +54,8 @@ export function PauseScreen() {
   const togglePause = useGame((s) => s.togglePause)
   const toTitle = useGame((s) => s.toTitle)
   return (
-    <Screen label="Pausa">
-      <h2 className="screen-title">Pausa</h2>
+    <Screen label="Pausa" variant="pause">
+      <Display as="h2" text="Pausa" />
       <button type="button" className="ui-button ui-button-primary" autoFocus={autoFocus} onClick={togglePause}>
         Continuar
       </button>

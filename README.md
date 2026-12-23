@@ -77,3 +77,7 @@ La capa de UI tiene `pointer-events: none`; solo sus controles y pantallas recib
 El contador de tiempo, los clics o toques en el cubo y la escena son marcadores de posición para comprobar el cascarón; reemplázalos por el estado y la información reales del juego.
 
 Amplía el cascarón y sustituye la escena y los marcadores de posición según la especificación aprobada para este juego.
+
+## Créditos
+
+- Letra Vollkorn, de Friedrich Althausen y The Vollkorn Project Authors, con la licencia SIL Open Font License 1.1 (`public/fonts/OFL-Vollkorn.txt`).

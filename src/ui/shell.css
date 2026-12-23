@@ -42,6 +42,10 @@ body {
   inset: 0;
   pointer-events: none;
   font-size: calc(16 * var(--ui-px));
+  /* Vollkorn's default figures are old-style (a 1 reads as I): numbers use lining figures. */
+  font-variant-numeric: lining-nums;
+  /* Its word space is narrow (0.2 em); open it a little so short labels read as words on small screens. */
+  word-spacing: 0.08em;
 }
 
 .ui button,
@@ -58,9 +62,9 @@ body {
 
 .panel {
   background: var(--panel-bg);
-  border: 1px solid var(--panel-border);
+  border: calc(1.25 * var(--ui-px)) solid var(--panel-border);
   border-radius: var(--panel-radius);
-  backdrop-filter: blur(6px);
+  box-shadow: 0 calc(2 * var(--ui-px)) calc(10 * var(--ui-px)) rgb(0 0 0 / 0.45);
 }
 
 /* HUD: place each element in a corner or along an edge. */
@@ -93,8 +97,9 @@ body {
 
 /* Contextual objective prompt: smaller than the vital HUD values. */
 .hud-prompt {
-  font-size: 0.9em;
+  font-size: 1.05em;
   font-weight: 600;
+  letter-spacing: 0.01em;
   white-space: nowrap;
 }
 
@@ -117,15 +122,19 @@ body {
   justify-content: center;
   gap: var(--space-s);
   min-width: 11em;
-  padding: 0.7em 1.4em;
-  border: 1px solid var(--button-border);
-  border-radius: 0.5em;
+  min-height: max(44px, calc(44 * var(--ui-px)));
+  padding: 0.45em 1.4em;
+  border: calc(1.25 * var(--ui-px)) solid var(--button-border);
+  border-radius: calc(5 * var(--ui-px));
   background: var(--button-bg);
   color: var(--button-text);
   font: inherit;
   font-weight: 600;
+  font-size: 1.15em;
+  line-height: 1.1;
   cursor: pointer;
-  transition: background-color 120ms, transform 80ms;
+  box-shadow: 0 calc(2 * var(--ui-px)) calc(8 * var(--ui-px)) rgb(0 0 0 / 0.4);
+  transition: background-color 120ms, border-color 120ms, transform 80ms;
 }
 
 /* Hover only where a real hover exists (mouse); on touch screens it would stick after a tap. */
@@ -153,7 +162,7 @@ body {
 }
 
 .ui-button-primary {
-  border-color: transparent;
+  border-color: var(--button-primary-border);
   background: var(--button-primary-bg);
   color: var(--button-primary-text);
 }
@@ -165,35 +174,119 @@ body {
 }
 
 .ui-icon-button {
-  min-width: 0;
-  padding: 0.7em;
+  min-width: max(44px, calc(44 * var(--ui-px)));
+  padding: 0.45em;
 }
 
-/* Screens: title, pause and game over cover the scene with a scrim. */
+/* Screens: title and pause. The world is the hallway at night: film grain, a vignette, worn cardboard lettering. */
 .screen {
   position: absolute;
   inset: 0;
   display: grid;
-  place-items: center;
   background: var(--scrim);
-}
-
-.screen-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-m);
-  padding: var(--space-l) calc(var(--space-l) * 1.5);
+  overflow: hidden;
 }
 
 .screen-title {
-  margin: 0 0 var(--space-s);
-  font-size: 2.2em;
-  letter-spacing: 0.02em;
+  align-items: center;
+  justify-items: start;
+  padding-left: calc(64 * var(--ui-px));
+  background:
+    radial-gradient(ellipse 120% 95% at 70% 45%, transparent 40%, rgb(0 0 0 / 0.75) 100%),
+    url('/ui/pasillo-fondo.webp') center / cover no-repeat,
+    var(--color-bg);
 }
 
-h2.screen-title {
-  font-size: 1.7em;
+.screen-pause {
+  place-items: center;
+  background:
+    radial-gradient(ellipse 85% 85% at 50% 35%, rgb(8 7 6 / 0.7) 30%, rgb(4 3 3 / 0.94) 100%);
+}
+
+/* Film grain over the whole screen; it never takes the pointer. */
+.screen-grain {
+  position: absolute;
+  inset: -20%;
+  pointer-events: none;
+  opacity: 0.18;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.screen-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: calc(12 * var(--ui-px));
+}
+
+.screen-title .screen-body {
+  align-items: stretch;
+  width: max-content;
+}
+
+.screen-pause .screen-body {
+  align-items: center;
+}
+
+.screen-body > .ui-button {
+  min-width: calc(230 * var(--ui-px));
+}
+
+.screen-title .screen-body > .ui-button-primary {
+  margin-top: calc(10 * var(--ui-px));
+  min-height: calc(50 * var(--ui-px));
+  font-size: 1.5em;
+}
+
+/* Display lettering: heavy old-style serif filled with crumpled bone cardboard. */
+.display-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 900;
+  line-height: 0.92;
+  letter-spacing: -0.01em;
+  color: var(--color-bone);
+  background: var(--display-fill) center / calc(120 * var(--ui-px)) repeat, var(--color-bone);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 calc(3 * var(--ui-px)) calc(6 * var(--ui-px)) rgb(0 0 0 / 0.85));
+  text-wrap: balance;
+}
+
+.display-line {
+  display: block;
+}
+
+.screen-title .display-title {
+  font-size: calc(104 * var(--ui-px));
+  animation: title-in 1400ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.screen-title .screen-body > .ui-button {
+  animation: title-in 1400ms 350ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.screen-pause .display-title {
+  margin-bottom: calc(4 * var(--ui-px));
+  font-size: calc(76 * var(--ui-px));
+}
+
+/* The one authored moment: the title surfaces out of the dark, like eyes adjusting to the hallway. */
+@keyframes title-in {
+  from {
+    opacity: 0;
+    filter: blur(calc(6 * var(--ui-px))) drop-shadow(0 0 0 transparent);
+    transform: translateY(calc(8 * var(--ui-px)));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-title .display-title,
+  .screen-title .screen-body > .ui-button {
+    animation: none;
+  }
 }
 
 .screen-stats {
@@ -210,7 +303,8 @@ h2.screen-title {
 }
 
 .volume .ui-icon-button {
-  font-size: 1.2em;
+  min-width: calc(52 * var(--ui-px));
+  font-size: 1.4em;
   line-height: 1;
 }
 
@@ -336,9 +430,9 @@ html[data-target^='mobile'] body {
   width: calc(104 * var(--ui-px));
   height: calc(104 * var(--ui-px));
   margin: calc(-52 * var(--ui-px)) 0 0 calc(-52 * var(--ui-px));
-  border: 2px solid rgb(255 255 255 / 0.22);
+  border: calc(1.5 * var(--ui-px)) solid var(--color-bone-faint);
   border-radius: 50%;
-  background: rgb(0 0 0 / 0.25);
+  background: rgb(14 12 11 / 0.3);
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -355,7 +449,8 @@ html[data-target^='mobile'] body {
   width: calc(46 * var(--ui-px));
   height: calc(46 * var(--ui-px));
   border-radius: 50%;
-  background: rgb(255 255 255 / 0.35);
+  background: rgb(203 181 153 / 0.32);
+  box-shadow: inset 0 calc(1 * var(--ui-px)) 0 rgb(255 255 255 / 0.12);
 }
 
 /* Objective change: a short pop so the new goal is noticed; the key goal in the warm key colour. */
@@ -364,8 +459,8 @@ html[data-target^='mobile'] body {
 }
 
 .hud-prompt-key {
-  color: #ffd27a;
-  border-color: rgb(255 210 122 / 0.45);
+  color: var(--color-warm);
+  border-color: rgb(255 210 122 / 0.5);
 }
 
 @keyframes prompt-in {
@@ -397,9 +492,10 @@ html[data-target^='mobile'] body {
   min-width: 0;
   padding: 0;
   border-radius: 50%;
-  border-color: rgb(255 255 255 / 0.35);
-  background: rgb(20 18 20 / 0.78);
-  font-size: 0.82em;
+  border-color: var(--button-primary-border);
+  background: rgb(20 52 48 / 0.86);
+  color: var(--button-primary-text);
+  font-size: 0.95em;
 }
 
 .hud-action .ui-button .icon {
@@ -408,9 +504,9 @@ html[data-target^='mobile'] body {
 }
 
 .hud-action-note {
-  font-size: 0.75em;
+  font-size: 0.85em;
   font-weight: 700;
-  color: #ffb3bc;
+  color: var(--color-alert);
   text-shadow: 0 1px 3px #000;
   white-space: nowrap;
 }
@@ -441,10 +537,10 @@ html[data-target^='mobile'] body {
   min-width: 0;
   padding: 0;
   border-radius: 50%;
-  border: calc(2 * var(--ui-px)) solid #d7dde4;
-  background: rgb(60 14 22 / 0.82);
-  color: #f2f4f7;
-  font-size: 0.82em;
+  border: calc(1.5 * var(--ui-px)) solid var(--color-bone-line);
+  background: rgb(16 14 12 / 0.84);
+  color: var(--color-text);
+  font-size: 0.95em;
   touch-action: none;
 }
 
@@ -456,15 +552,15 @@ html[data-target^='mobile'] body {
 /* Recharging after a miss: a dark sweep over the part still to recharge. */
 .hud-attack .ui-button.is-cooling {
   opacity: 1;
-  color: rgb(242 244 247 / 0.5);
-  border-color: rgb(255 255 255 / 0.25);
+  color: rgb(239 228 207 / 0.5);
+  border-color: var(--color-bone-faint);
   background:
     conic-gradient(rgb(0 0 0 / 0.6) var(--cool), transparent 0),
-    rgb(40 30 34 / 0.82);
+    rgb(30 27 23 / 0.84);
 }
 
 .hud-attack-hit {
-  color: #ffe08a;
+  color: var(--color-warm);
   animation: action-in 200ms ease-out;
 }
 
@@ -484,15 +580,15 @@ html[data-target^='mobile'] body {
   min-height: 0;
   padding: 0;
   border-radius: 50%;
-  border-color: rgb(255 255 255 / 0.3);
-  background: rgb(20 18 20 / 0.72);
-  color: rgb(242 244 247 / 0.6);
+  border-color: var(--color-bone-line);
+  background: rgb(16 14 12 / 0.78);
+  color: rgb(239 228 207 / 0.7);
   touch-action: none;
 }
 
 .hud-light .ui-button.is-on {
-  border-color: rgb(255 210 122 / 0.6);
-  color: #ffd27a;
+  border-color: rgb(255 210 122 / 0.65);
+  color: var(--color-warm);
 }
 
 .hud-light .ui-button .icon {
@@ -504,10 +600,21 @@ html[data-target^='mobile'] body {
   display: flex;
   align-items: center;
   gap: calc(8 * var(--ui-px));
-  padding: calc(6 * var(--ui-px));
-  border-radius: calc(10 * var(--ui-px));
-  background: rgb(20 18 20 / 0.6);
-  color: #d7dde4;
+  color: var(--color-text);
+}
+
+/* Each carried object sits on its own small plate, like the objective. */
+.hud-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(44 * var(--ui-px));
+  height: calc(32 * var(--ui-px));
+  padding: 0 calc(8 * var(--ui-px));
+  border: calc(1.25 * var(--ui-px)) solid var(--color-bone-line);
+  border-radius: calc(5 * var(--ui-px));
+  background: var(--panel-bg);
+  box-shadow: 0 calc(2 * var(--ui-px)) calc(8 * var(--ui-px)) rgb(0 0 0 / 0.4);
 }
 
 .hud-items .icon {
@@ -531,7 +638,7 @@ html[data-target^='mobile'] body {
   height: calc(14 * var(--ui-px));
   margin-right: calc(3 * var(--ui-px));
   padding: calc(2 * var(--ui-px));
-  border: calc(1.5 * var(--ui-px)) solid rgb(215 221 228 / 0.75);
+  border: calc(1.5 * var(--ui-px)) solid rgb(239 228 207 / 0.8);
   border-radius: calc(3 * var(--ui-px));
   box-sizing: border-box;
 }
@@ -545,28 +652,28 @@ html[data-target^='mobile'] body {
   height: calc(6 * var(--ui-px));
   transform: translateY(-50%);
   border-radius: 0 calc(1.5 * var(--ui-px)) calc(1.5 * var(--ui-px)) 0;
-  background: rgb(215 221 228 / 0.75);
+  background: rgb(239 228 207 / 0.8);
 }
 
 .hud-battery-fill {
   display: block;
   height: 100%;
   border-radius: calc(1.5 * var(--ui-px));
-  background: #ffd27a;
+  background: var(--color-warm);
   transition: width 300ms linear;
 }
 
 .hud-battery.is-low .hud-battery-fill {
-  background: #ff6b5e;
+  background: var(--color-alert);
   animation: battery-low 1.1s ease-in-out infinite;
 }
 
 .hud-battery.is-empty .hud-battery-cell {
-  border-color: rgb(255 107 94 / 0.7);
+  border-color: rgb(255 154 107 / 0.75);
 }
 
 .hud-battery-spare {
-  color: #ffd27a;
+  color: var(--color-warm);
 }
 
 @keyframes battery-low {
@@ -577,9 +684,9 @@ html[data-target^='mobile'] body {
 
 /* No charge and no spare: the flashlight button looks dead. */
 .hud-light .ui-button.is-dead {
-  color: rgb(242 244 247 / 0.28);
-  border-color: rgb(255 255 255 / 0.14);
-  background: rgb(20 18 20 / 0.5);
+  color: rgb(239 228 207 / 0.28);
+  border-color: rgb(203 181 153 / 0.16);
+  background: rgb(16 14 12 / 0.5);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -684,7 +791,7 @@ html[data-target^='mobile'] body {
   right: var(--edge);
   bottom: 3.5%;
   color: var(--color-text-muted);
-  font-size: 0.8em;
+  font-size: 0.95em;
   letter-spacing: 0.04em;
   animation: ending-fade 600ms ease-out;
 }
@@ -695,14 +802,9 @@ html[data-target^='mobile'] body {
   display: grid;
   place-items: center;
   margin: 0;
-  color: var(--color-text);
-  font-size: 4.2em;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-shadow:
-    0 0 0.5em rgb(200 38 58 / 0.55),
-    0 0.08em 0.2em #000;
-  animation: ending-title-in 900ms ease-out;
+  font-size: calc(92 * var(--ui-px));
+  letter-spacing: 0.06em;
+  animation: ending-title-in 900ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Side panel: right side, vertically centred; the camera moves the picture left (src/scene/Ending.tsx). */
@@ -710,25 +812,44 @@ html[data-target^='mobile'] body {
   position: absolute;
   top: 50%;
   right: var(--edge);
-  width: min(34%, 21em);
+  width: min(40%, calc(330 * var(--ui-px)));
   display: flex;
   flex-direction: column;
-  gap: var(--space-m);
-  padding: var(--space-l);
+  gap: calc(12 * var(--ui-px));
+  padding: var(--space-m) 0;
   transform: translateY(-50%);
   pointer-events: auto;
   animation: ending-panel-in 600ms ease-out;
 }
 
+/* The side of the picture behind the panel darkens so the lettering reads over the scene. */
+.ending-defeat::before,
+.ending-victory::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 45%;
+  background: linear-gradient(to right, transparent, rgb(6 5 4 / 0.82) 45%);
+  pointer-events: none;
+  animation: ending-fade 600ms ease-out;
+}
+
+.ending-victory::before {
+  opacity: 0;
+}
+
+.ending-victory:has(.ending-panel)::before {
+  opacity: 1;
+}
+
 .ending-panel-title {
   margin: 0;
-  font-size: 1.7em;
-  letter-spacing: 0.04em;
+  font-size: calc(50 * var(--ui-px));
+  line-height: 0.98;
 }
 
 .ending-victory .ending-panel-title {
-  font-size: 1.6em;
-  letter-spacing: 0.06em;
+  font-size: calc(54 * var(--ui-px));
+  letter-spacing: 0.04em;
 }
 
 .ending-facts {
@@ -740,19 +861,22 @@ html[data-target^='mobile'] body {
 
 .ending-facts dt {
   color: var(--color-text-muted);
+  font-size: 1.1em;
 }
 
 .ending-facts dd {
   margin: 0;
   font-family: var(--font-numeric);
-  font-size: 1.4em;
-  font-variant-numeric: tabular-nums;
+  font-size: 1.6em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .ending-line {
   margin: 0;
-  color: var(--color-text-muted);
-  line-height: 1.35;
+  color: var(--color-text);
+  font-size: 1.05em;
+  line-height: 1.3;
 }
 
 .ending-buttons {
@@ -764,7 +888,8 @@ html[data-target^='mobile'] body {
 
 .ending-buttons .ui-button {
   min-width: 0;
-  min-height: max(44px, calc(44 * var(--ui-px)));
+  min-height: max(44px, calc(46 * var(--ui-px)));
+  font-size: 1.25em;
 }
 
 /* Just shown: the tap that skipped must not press one. */
