@@ -19,6 +19,7 @@ import {
   voiceFor,
   type VoiceMemory,
 } from './cues'
+import { effectsGain, masterGain, musicGain, parseMix, step10, type Mix } from './mix'
 import { MUSIC, playStep } from './music'
 import * as S from './sounds'
 
@@ -27,8 +28,9 @@ import * as S from './sounds'
 // play straight to the mix; creature sounds go through a PannerNode at the creature, heard from the camera, and are
 // muffled when a wall stands between the creature and the guard.
 //
-//   bus:  sounds -> sfx -> compressor -> master (volume) -> speakers
-//         ambience ----------------------^
+//   bus:  sounds -> sfx -> compressor -> effects (volume) -> master (volume) -> speakers
+//         ambience ---------------------------^                ^
+//         music -> music (volume) ------------------------------^
 
 export type SoundId =
   | 'paso-sigilo'
@@ -111,34 +113,30 @@ export const SOUNDS: Record<SoundId, SoundDef> = {
 const AMBIENCE_LEVEL = 0.05 // building hum and fluorescent buzz: well under the sneaking steps' peak
 const STORAGE_KEY = 'conejo-asesino:sonido'
 
-// ---- Settings (volume and mute, kept in the browser) ---------------------------------------------------------------
+// ---- Settings (three volumes and the silence toggle, kept in the browser; src/audio/mix.ts) ----------------------
 
-type SoundSettings = {
-  volume: number // 0..1 in steps of 0.1
-  muted: boolean
+type SoundSettings = Mix & {
   setVolume: (v: number) => void
   toggleMute: () => void
+  setMusic: (v: number) => void
+  setEffects: (v: number) => void
 }
 
-function loadSettings(): { volume: number; muted: boolean } {
+function loadSettings(): Mix {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as { volume?: unknown; muted?: unknown } | null
-    if (raw && typeof raw.volume === 'number' && typeof raw.muted === 'boolean')
-      return { volume: Math.min(1, Math.max(0, raw.volume)), muted: raw.muted }
+    return parseMix(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'))
   } catch {
-    // storage blocked or corrupt: defaults
+    return parseMix(null) // storage blocked or corrupt: defaults
   }
-  return { volume: 0.8, muted: false }
 }
 
 export const useSound = create<SoundSettings>()((set) => ({
   ...loadSettings(),
-  setVolume: (v) => set({ volume: Math.round(Math.min(1, Math.max(0, v)) * 10) / 10, muted: false }),
+  setVolume: (v) => set({ volume: step10(v), muted: false }),
   toggleMute: () => set((s) => ({ muted: !s.muted })),
+  setMusic: (v) => set({ music: step10(v) }),
+  setEffects: (v) => set({ effects: step10(v) }),
 }))
-
-/** Master gain from the settings: squared so the steps feel even to the ear. */
-const masterGain = (s: { volume: number; muted: boolean }) => (s.muted ? 0 : s.volume * s.volume)
 
 // ---- Developer readout ---------------------------------------------------------------------------------------------
 
@@ -168,6 +166,8 @@ let ctx: AudioContext | null = null
 let kit: S.Kit | null = null
 let sfx: GainNode | null = null
 let master: GainNode | null = null
+let effectsBus: GainNode | null = null
+let musicBus: GainNode | null = null
 let ambience: GainNode | null = null
 const listener = { x: 0, y: 1.5, z: 0, fx: 0, fz: -1 }
 const voiceMemory: VoiceMemory = {}
@@ -181,13 +181,18 @@ function createContext() {
   const data = buffer.getChannelData(0)
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
   kit = { c, noise: buffer }
-  master = new GainNode(c, { gain: masterGain(useSound.getState()) })
+  const mix = useSound.getState()
+  master = new GainNode(c, { gain: masterGain(mix) })
   master.connect(c.destination)
+  effectsBus = new GainNode(c, { gain: effectsGain(mix) })
+  effectsBus.connect(master)
+  musicBus = new GainNode(c, { gain: musicGain(mix) })
+  musicBus.connect(master)
   const comp = new DynamicsCompressorNode(c, { threshold: -14, knee: 8, ratio: 4, attack: 0.003, release: 0.2 })
-  comp.connect(master)
+  comp.connect(effectsBus)
   sfx = new GainNode(c, { gain: 1 })
   sfx.connect(comp)
-  ambience = startAmbience(kit, master)
+  ambience = startAmbience(kit, effectsBus)
   // iOS: a silent one-sample buffer played inside the gesture fully unlocks output.
   const silent = new AudioBufferSourceNode(c, { buffer: c.createBuffer(1, 1, c.sampleRate) })
   silent.connect(c.destination)
@@ -329,7 +334,7 @@ export function playSound(id: SoundId, o: PlayOptions = {}): boolean {
     id,
     label: def.label,
     origin: o.origin ?? (o.creature ?? 'guardia'),
-    gain: gain * masterGain(useSound.getState()),
+    gain: gain * masterGain(useSound.getState()) * effectsGain(useSound.getState()),
     dist,
     muffled,
     at: useGame.getState().elapsed,
@@ -365,7 +370,7 @@ export function creatureStep(name: CreatureName, at: Point, running: boolean) {
 // ---- Music (the victory dance) -------------------------------------------------------------------------------------
 // One clock: the AudioContext's. The music's position drives the dance (game/ending.ts advanceEnding); without a running
 // context (no gesture yet, suspended) there is no position and the dance runs on the render clock. Muted, the context
-// still runs: the music is silent through the master volume and still keeps the time.
+// still runs: the music is silent through its own or the general volume and still keeps the time.
 
 let music: { gain: GainNode; origin: number; next: number; timer: ReturnType<typeof setInterval> } | null = null
 const LOOKAHEAD = 0.12 // s of notes scheduled ahead
@@ -374,10 +379,10 @@ const LOOKAHEAD = 0.12 // s of notes scheduled ahead
 export function startMusic(from: number): boolean {
   stopMusic()
   const c = ctx
-  if (!c || !kit || !master || c.state !== 'running') return false
+  if (!c || !kit || !musicBus || c.state !== 'running') return false
   const k = kit
   const g = new GainNode(c, { gain: MUSIC.level })
-  g.connect(master)
+  g.connect(musicBus)
   const begin = c.currentTime + 0.03
   const origin = begin - Math.max(0, from)
   const m = { gain: g, origin, next: Math.ceil((begin - origin) / MUSIC.step - 1e-6), timer: 0 as unknown as ReturnType<typeof setInterval> }
@@ -441,11 +446,14 @@ export function initAudio() {
 
   useSound.subscribe((s) => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ volume: s.volume, muted: s.muted }))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ volume: s.volume, muted: s.muted, music: s.music, effects: s.effects }))
     } catch {
       // storage blocked: the setting lasts this session only
     }
-    if (ctx && master) master.gain.setTargetAtTime(masterGain(s), ctx.currentTime, 0.03)
+    if (!ctx) return
+    master?.gain.setTargetAtTime(masterGain(s), ctx.currentTime, 0.03)
+    effectsBus?.gain.setTargetAtTime(effectsGain(s), ctx.currentTime, 0.03)
+    musicBus?.gain.setTargetAtTime(musicGain(s), ctx.currentTime, 0.03)
   })
 
   // Creature voices: on alert-mode changes, at most once per cooldown (cues.ts).

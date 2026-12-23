@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useSound } from '../audio/engine'
 import { useGame } from '../game/store'
 import { SpeakerIcon } from './icons'
@@ -34,12 +34,17 @@ function Screen({ label, variant, children }: { label: string; variant: string; 
 
 export function TitleScreen() {
   const start = useGame((s) => s.start)
+  const [settings, setSettings] = useState(false)
+  if (settings) return <SettingsScreen variant="title" onBack={() => setSettings(false)} />
   return (
     <Screen label="Título" variant="title">
       {/* The generator sets <title>; the title screen reuses it, one word per line. */}
       <Display as="h1" text={document.title} lines />
       <button type="button" className="ui-button ui-button-primary" autoFocus={autoFocus} onClick={start}>
         Jugar
+      </button>
+      <button type="button" className="ui-button" onClick={() => setSettings(true)}>
+        Configuración
       </button>
       {!isMobileTarget && (
         <p className="screen-hint">
@@ -53,48 +58,94 @@ export function TitleScreen() {
 export function PauseScreen() {
   const togglePause = useGame((s) => s.togglePause)
   const toTitle = useGame((s) => s.toTitle)
+  const [settings, setSettings] = useState(false)
+  if (settings) return <SettingsScreen variant="pause" onBack={() => setSettings(false)} />
   return (
     <Screen label="Pausa" variant="pause">
       <Display as="h2" text="Pausa" />
       <button type="button" className="ui-button ui-button-primary" autoFocus={autoFocus} onClick={togglePause}>
         Continuar
       </button>
-      <VolumeControl />
+      <button type="button" className="ui-button" onClick={() => setSettings(true)}>
+        Configuración
+      </button>
       <button type="button" className="ui-button" onClick={toTitle}>
-        Salir al título
+        Volver al título
       </button>
     </Screen>
   )
 }
 
-/** Volume in steps of 10 %, and mute on the middle button. Kept in the browser (audio/engine.ts). */
-function VolumeControl() {
-  const volume = useSound((s) => s.volume)
-  const muted = useSound((s) => s.muted)
-  const setVolume = useSound((s) => s.setVolume)
-  const toggleMute = useSound((s) => s.toggleMute)
-  const silent = muted || volume === 0
+/** Configuración: the sound, in three volumes (general, music, effects). From the title or from the pause. */
+function SettingsScreen({ variant, onBack }: { variant: 'title' | 'pause'; onBack: () => void }) {
+  const s = useSound()
+  const generalSilent = s.muted || s.volume === 0
   return (
-    <div className="volume" role="group" aria-label="Volumen">
+    <Screen label="Configuración" variant={`${variant} screen-settings`}>
+      <Display as="h2" text="Configuración" />
+      <h3 className="settings-heading">Sonido</h3>
+      <div className="settings-rows">
+        <VolumeRow
+          label="General"
+          value={s.volume}
+          silent={generalSilent}
+          onChange={s.setVolume}
+          mute={{ pressed: s.muted, toggle: s.toggleMute }}
+        />
+        <VolumeRow label="Música" value={s.music} silent={s.music === 0} onChange={s.setMusic} />
+        <VolumeRow label="Efectos" value={s.effects} silent={s.effects === 0} onChange={s.setEffects} />
+      </div>
+      <button type="button" className="ui-button ui-button-primary settings-back" autoFocus={autoFocus} onClick={onBack}>
+        Volver
+      </button>
+    </Screen>
+  )
+}
+
+/** One volume: its name, minus, the level (on «General» it also toggles silence) and plus. Steps of 10 %. */
+function VolumeRow({
+  label,
+  value,
+  silent,
+  onChange,
+  mute,
+}: {
+  label: string
+  value: number
+  silent: boolean
+  onChange: (v: number) => void
+  mute?: { pressed: boolean; toggle: () => void }
+}) {
+  const muted = mute?.pressed ?? false
+  const text = silent ? 'Silencio' : `${Math.round(value * 100)} %`
+  return (
+    <div className="volume" role="group" aria-label={`Volumen ${label.toLowerCase()}`}>
+      <span className="volume-label">{label}</span>
       <button
         type="button"
         className="ui-button ui-icon-button"
-        aria-label="Bajar volumen"
-        disabled={!muted && volume <= 0}
-        onClick={() => setVolume(volume - 0.1)}
+        aria-label={`Bajar volumen ${label.toLowerCase()}`}
+        disabled={!muted && value <= 0}
+        onClick={() => onChange(value - 0.1)}
       >
         −
       </button>
-      <button type="button" className="ui-button volume-value" aria-pressed={muted} onClick={toggleMute}>
-        <SpeakerIcon muted={silent} />
-        <span>{silent ? 'Silencio' : `Sonido ${Math.round(volume * 100)} %`}</span>
-      </button>
+      {mute ? (
+        <button type="button" className="ui-button volume-value" aria-pressed={muted} onClick={mute.toggle}>
+          <SpeakerIcon muted={silent} />
+          <span>{text}</span>
+        </button>
+      ) : (
+        <span className="volume-value volume-readout" aria-live="polite">
+          {text}
+        </span>
+      )}
       <button
         type="button"
         className="ui-button ui-icon-button"
-        aria-label="Subir volumen"
-        disabled={!muted && volume >= 1}
-        onClick={() => setVolume(volume + 0.1)}
+        aria-label={`Subir volumen ${label.toLowerCase()}`}
+        disabled={!muted && value >= 1}
+        onClick={() => onChange(value + 0.1)}
       >
         +
       </button>

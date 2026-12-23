@@ -200,7 +200,7 @@ body {
 .screen-pause {
   place-items: center;
   background:
-    radial-gradient(ellipse 85% 85% at 50% 35%, rgb(8 7 6 / 0.7) 30%, rgb(4 3 3 / 0.94) 100%);
+    radial-gradient(ellipse 85% 85% at 50% 35%, rgb(8 7 6 / 0.8) 30%, rgb(4 3 3 / 0.95) 100%);
 }
 
 /* Film grain over the whole screen; it never takes the pointer. */
@@ -237,6 +237,11 @@ body {
   margin-top: calc(10 * var(--ui-px));
   min-height: calc(50 * var(--ui-px));
   font-size: 1.5em;
+}
+
+.screen-title .screen-body > .ui-button:not(.ui-button-primary) {
+  min-height: calc(46 * var(--ui-px));
+  font-size: 1.3em;
 }
 
 /* Display lettering: heavy old-style serif filled with crumpled bone cardboard. */
@@ -314,6 +319,74 @@ body {
 
 .volume .volume-value[aria-pressed='true'] {
   color: var(--color-text-muted);
+}
+
+/* Configuración: the sound in three rows (name, minus, level, plus), then «Volver». Fits the 390 tall stage. */
+.screen-settings .screen-body {
+  gap: calc(8 * var(--ui-px));
+}
+
+.screen-settings .display-title {
+  margin-bottom: calc(2 * var(--ui-px));
+  font-size: calc(58 * var(--ui-px));
+}
+
+.screen-settings.screen-title .display-title {
+  animation: none;
+}
+
+.settings-heading {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 1.05em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.settings-rows {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--ui-px));
+}
+
+.screen-settings .volume {
+  align-items: center;
+}
+
+.volume-label {
+  width: calc(88 * var(--ui-px));
+  font-size: 1.2em;
+  font-weight: 600;
+}
+
+/* Music and effects show their level on a plate like the buttons, without a tap of its own. */
+.volume-readout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: max(44px, calc(44 * var(--ui-px)));
+  padding: 0 1em;
+  border: calc(1.25 * var(--ui-px)) solid var(--color-bone-faint);
+  border-radius: calc(5 * var(--ui-px));
+  background: rgb(16 14 12 / 0.6);
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.screen-settings .screen-body > .settings-back {
+  margin-top: calc(6 * var(--ui-px));
+  min-width: calc(230 * var(--ui-px));
+  min-height: max(44px, calc(46 * var(--ui-px)));
+  font-size: 1.25em;
+}
+
+.screen-settings.screen-title .screen-body > .ui-button {
+  animation: none;
+}
+
+.screen-pause.screen-settings .screen-body {
+  align-items: center;
 }
 
 .screen-hint {
